@@ -311,6 +311,7 @@ if __name__ == "__main__":
 
     elif config.TOOLBOX_MODE == "unsupervised_method":
         # unsupervised method dataloader
+        unsupervised_loader_kwargs = {}
         if config.UNSUPERVISED.DATA.DATASET == "UBFC-rPPG":
             unsupervised_loader = data_loader.UBFCrPPGLoader.UBFCrPPGLoader
         elif config.UNSUPERVISED.DATA.DATASET == "PURE":
@@ -329,15 +330,19 @@ if __name__ == "__main__":
             unsupervised_loader = data_loader.ICULoader.ICULoader
         elif config.UNSUPERVISED.DATA.DATASET == "test":
             unsupervised_loader = data_loader.testLoader.testLoader
+        elif config.UNSUPERVISED.DATA.DATASET == "ISeeYou":
+            unsupervised_loader = data_loader.ISeeYouLoader.ISeeYouLoader
+            unsupervised_loader_kwargs["evaluation_enabled"] = config.INFERENCE.EVAL
         else:
             raise ValueError("Unsupported dataset! Currently supporting UBFC-rPPG, PURE, MMPD, \
-                             SCAMPS, BP4D+, UBFC-PHYS and iBVP.")
+                             SCAMPS, BP4D+, UBFC-PHYS, iBVP and ISeeYou.")
         
         unsupervised_data = unsupervised_loader(
             name="unsupervised",
             data_path=config.UNSUPERVISED.DATA.DATA_PATH,
             config_data=config.UNSUPERVISED.DATA,
-            device=config.DEVICE)
+            device=config.DEVICE,
+            **unsupervised_loader_kwargs)
         data_loader_dict["unsupervised"] = DataLoader(
             dataset=unsupervised_data,
             num_workers=0,

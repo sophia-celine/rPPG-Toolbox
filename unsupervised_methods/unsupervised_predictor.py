@@ -65,7 +65,8 @@ def unsupervised_predict(config, data_loader, method_name):
                 config.UNSUPERVISED.DATA.DATA_FORMAT,
                 config.UNSUPERVISED.DATA.PREPROCESS.CROP_FACE.REGION.MODE.upper() == "POLYGON",
             )
-            labels_input = test_batch[1][idx].cpu().numpy()
+            if config.INFERENCE.EVAL:
+                labels_input = test_batch[1][idx].cpu().numpy()
             
             bvp_signals_for_all_methods = {}
             bvp_for_current_method_arg = None # This will store the BVP for the method_name passed to the function
@@ -101,13 +102,12 @@ def unsupervised_predict(config, data_loader, method_name):
                 raise ValueError(f"BVP signal for method '{method_name}' (from function argument) was not generated. "
                                  "Ensure it's in 'ALL_UNSUPERVISED_METHODS' list.")
 
-            # Use the filename and chunk id provided by the dataset instead of assuming subject index == it+1
-            # `BaseLoader.__getitem__` returns (data, label, filename, chunk_id), so the DataLoader batch
-            # collates filename and chunk_id into the batch at indices 2 and 3 respectively.
+            # Label-free inference batches omit the label field, shifting metadata one position earlier.
+            metadata_index = 2 if config.INFERENCE.EVAL else 1
             try:
-                subject_name = test_batch[2][idx]
-                chunk_id = test_batch[3][idx]
-                source_video_path = test_batch[4][idx]
+                subject_name = test_batch[metadata_index][idx]
+                chunk_id = test_batch[metadata_index + 1][idx]
+                source_video_path = test_batch[metadata_index + 2][idx]
             except Exception:
                 # Fallback to previous behaviour if filename/chunk_id are not available
                 subject_name = f'subject{it + 1}'

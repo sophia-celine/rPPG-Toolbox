@@ -90,10 +90,10 @@ class BaseLoader(Dataset):
         """Returns the length of the dataset."""
         return len(self.inputs)
 
-    def __getitem__(self, index):
-        """Returns a clip of video(3,T,W,H) and it's corresponding signals(T)."""
+    def __getitem__(self, index, include_label=True):
+        """Return a video clip and, optionally, its corresponding signal label."""
         data = np.load(self.inputs[index])
-        label = np.load(self.labels[index])
+        label = np.load(self.labels[index]) if include_label else None
         if self.data_format == 'NDCHW':
             data = np.transpose(data, (0, 3, 1, 2))
         elif self.data_format == 'NCDHW':
@@ -103,7 +103,8 @@ class BaseLoader(Dataset):
         else:
             raise ValueError('Unsupported Data Format!')
         data = np.float32(data)
-        label = np.float32(label)
+        if label is not None:
+            label = np.float32(label)
         # item_path is the location of a specific clip in a preprocessing output folder
         # For example, an item path could be /home/data/PURE_SizeW72_...unsupervised/501_input0.npy
         item_path = self.inputs[index]
@@ -223,11 +224,11 @@ class BaseLoader(Dataset):
 
         Args:
             frames(np.array): Frames in a video.
-            bvps(np.array): Blood volumne pulse (PPG) signal labels for a video.
+            bvps(np.array or None): Blood volume pulse labels, if available.
             config_preprocess(CfgNode): preprocessing settings(ref:config.py).
         Returns:
             frame_clips(np.array): processed video data by frames
-            bvps_clips(np.array): processed bvp (ppg) labels by frames
+            bvps_clips(np.array or None): processed bvp (ppg) labels by frames
         """
         # resize frames and crop for face region
         frames = self.crop_face_resize(
@@ -261,21 +262,22 @@ class BaseLoader(Dataset):
         data = np.concatenate(data, axis=-1)  # concatenate all channels
         if region_mask is not None:
             data = np.concatenate((data, region_mask.astype(np.float32)), axis=-1)
-        if config_preprocess.LABEL_TYPE == "Raw":
-            pass
-        elif config_preprocess.LABEL_TYPE == "DiffNormalized":
-            bvps = BaseLoader.diff_normalize_label(bvps)
-        elif config_preprocess.LABEL_TYPE == "Standardized":
-            bvps = BaseLoader.standardized_label(bvps)
-        else:
-            raise ValueError("Unsupported label type!")
+        if bvps is not None:
+            if config_preprocess.LABEL_TYPE == "Raw":
+                pass
+            elif config_preprocess.LABEL_TYPE == "DiffNormalized":
+                bvps = BaseLoader.diff_normalize_label(bvps)
+            elif config_preprocess.LABEL_TYPE == "Standardized":
+                bvps = BaseLoader.standardized_label(bvps)
+            else:
+                raise ValueError("Unsupported label type!")
 
         if config_preprocess.DO_CHUNK:  # chunk data into snippets
             frames_clips, bvps_clips = self.chunk(
                 data, bvps, config_preprocess.CHUNK_LENGTH)
         else:
             frames_clips = np.array([data])
-            bvps_clips = np.array([bvps])
+            bvps_clips = np.array([bvps]) if bvps is not None else None
 
         return frames_clips, bvps_clips
 
@@ -580,7 +582,7 @@ class BaseLoader(Dataset):
 
         Args:
             frames(np.array): video frames.
-            bvps(np.array): blood volumne pulse (PPG) labels.
+            bvps(np.array or None): blood volumne pulse labels, if available.
             chunk_length(int): the length of each chunk.
         Returns:
             frames_clips: all chunks of face cropped frames
@@ -589,6 +591,8 @@ class BaseLoader(Dataset):
 
         clip_num = frames.shape[0] // chunk_length
         frames_clips = [frames[i * chunk_length:(i + 1) * chunk_length] for i in range(clip_num)]
+        if bvps is None:
+            return np.array(frames_clips), None
         bvps_clips = [bvps[i * chunk_length:(i + 1) * chunk_length] for i in range(clip_num)]
         return np.array(frames_clips), np.array(bvps_clips)
 
@@ -630,17 +634,20 @@ class BaseLoader(Dataset):
         """
         if not os.path.exists(self.cached_path):
             os.makedirs(self.cached_path, exist_ok=True)
+        if bvps_clips is not None and len(frames_clips) != len(bvps_clips):
+            raise ValueError("The number of frame clips and label clips must match.")
         count = 0
         input_path_name_list = []
         label_path_name_list = []
-        for i in range(len(bvps_clips)):
+        for i in range(len(frames_clips)):
             assert (len(self.inputs) == len(self.labels))
             input_path_name = self.cached_path + os.sep + "{0}_input{1}.npy".format(filename, str(count))
-            label_path_name = self.cached_path + os.sep + "{0}_label{1}.npy".format(filename, str(count))
             input_path_name_list.append(input_path_name)
-            label_path_name_list.append(label_path_name)
             np.save(input_path_name, frames_clips[i])
-            np.save(label_path_name, bvps_clips[i])
+            if bvps_clips is not None:
+                label_path_name = self.cached_path + os.sep + "{0}_label{1}.npy".format(filename, str(count))
+                label_path_name_list.append(label_path_name)
+                np.save(label_path_name, bvps_clips[i])
             count += 1
         return input_path_name_list, label_path_name_list
 
