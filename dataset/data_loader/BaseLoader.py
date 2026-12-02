@@ -340,6 +340,31 @@ class BaseLoader(Dataset):
                 # return [0, 0, frame_width, frame_height], None
 
         mask = np.zeros((frame_height, frame_width), dtype=np.uint8)
+        for face_landmarks in result.face_landmarks:
+            normalized_landmarks = np.asarray(
+                [[landmark.x, landmark.y] for landmark in face_landmarks],
+                dtype=np.float32,
+            )
+            self._draw_mediapipe_face_mask(mask, normalized_landmarks, region_config)
+
+        ys, xs = np.where(mask > 0)
+        if len(xs) == 0:
+            return [0, 0, frame_width, frame_height], None
+        return [int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)], mask
+
+    @staticmethod
+    def _draw_mediapipe_face_mask(mask, normalized_landmarks, region_config):
+        frame_height, frame_width = mask.shape
+        normalized_landmarks = np.asarray(normalized_landmarks)
+        if normalized_landmarks.ndim != 2 or normalized_landmarks.shape[1] < 2:
+            raise ValueError(
+                "MediaPipe landmarks must have shape (landmark_count, 2 or more)."
+            )
+
+        points = np.column_stack((
+            np.clip(normalized_landmarks[:, 0] * frame_width, 0, frame_width - 1),
+            np.clip(normalized_landmarks[:, 1] * frame_height, 0, frame_height - 1),
+        )).astype(np.int32)
         face_oval_indices = np.asarray([
             10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
             397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
@@ -358,26 +383,19 @@ class BaseLoader(Dataset):
             324, 318, 402, 317, 14, 87, 178, 88, 95, 78,
         ], dtype=np.int32)
 
-        for face_landmarks in result.face_landmarks:
-            points = np.asarray([
-                [
-                    int(np.clip(landmark.x * frame_width, 0, frame_width - 1)),
-                    int(np.clip(landmark.y * frame_height, 0, frame_height - 1)),
-                ]
-                for landmark in face_landmarks
-            ], dtype=np.int32)
-            face_points = points[face_oval_indices]
-            cv2.fillConvexPoly(mask, cv2.convexHull(face_points), 1)
-            if region_config.EXCLUDE_EYES:
-                for indices in (left_eye_indices, right_eye_indices):
-                    cv2.fillConvexPoly(mask, cv2.convexHull(points[indices]), 0)
-            if region_config.EXCLUDE_MOUTH:
-                cv2.fillConvexPoly(mask, cv2.convexHull(points[lip_indices]), 0)
+        if points.shape[0] <= max(
+            face_oval_indices.max(), left_eye_indices.max(),
+            right_eye_indices.max(), lip_indices.max()
+        ):
+            raise ValueError("Not enough landmarks to construct a MediaPipe face mask.")
 
-        ys, xs = np.where(mask > 0)
-        if len(xs) == 0:
-            return [0, 0, frame_width, frame_height], None
-        return [int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)], mask
+        cv2.fillConvexPoly(mask, cv2.convexHull(points[face_oval_indices]), 1)
+        if region_config.EXCLUDE_EYES:
+            for indices in (left_eye_indices, right_eye_indices):
+                cv2.fillConvexPoly(mask, cv2.convexHull(points[indices]), 0)
+        if region_config.EXCLUDE_MOUTH:
+            cv2.fillConvexPoly(mask, cv2.convexHull(points[lip_indices]), 0)
+        return mask
 
     def face_detection(self, frame, backend, last_detection, use_larger_box=False, larger_box_coef=1.0,
                        return_polygon=False):

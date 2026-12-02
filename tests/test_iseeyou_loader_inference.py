@@ -23,10 +23,13 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
             loader = ISeeYouLoader.__new__(ISeeYouLoader)
             loader.evaluation_enabled = False
             loader.dataset_name = "ISeeYou"
+            loader.record_paths = {
+                "subject": (video_path, os.path.join(subject_dir, "video_landmarks.h5"))
+            }
             loader.cached_path = os.path.join(temp_dir, "cache")
             loader.inputs = []
             loader.labels = []
-            loader.read_video = lambda _: np.zeros((2, 4, 4, 3), dtype=np.uint8)
+            loader.read_video = lambda *args: np.zeros((2, 4, 4, 4), dtype=np.float32)
             loader.generate_pos_psuedo_labels = lambda *args, **kwargs: self.fail(
                 "Pseudo labels must not be generated when evaluation is disabled."
             )
@@ -66,8 +69,31 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
 
     def test_evaluation_requires_ground_truth(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            os.makedirs(os.path.join(temp_dir, "subject"))
-            config_data = SimpleNamespace(BEGIN=0.0, END=1.0)
+            subject_dir = os.path.join(temp_dir, "subject")
+            os.makedirs(subject_dir)
+            with open(os.path.join(subject_dir, "video.avi"), "wb"):
+                pass
+            with open(os.path.join(subject_dir, "video_landmarks.h5"), "wb"):
+                pass
+
+            config_data = SimpleNamespace(
+                BEGIN=0.0,
+                END=1.0,
+                PREPROCESS=SimpleNamespace(
+                    DATA_AUG=["None"],
+                    CROP_FACE=SimpleNamespace(
+                        DO_CROP_FACE=True,
+                        REGION=SimpleNamespace(
+                            MODE="POLYGON", SOURCE="H5_LANDMARKS"
+                        ),
+                        DETECTION=SimpleNamespace(
+                            DO_DYNAMIC_DETECTION=True,
+                            DYNAMIC_DETECTION_FREQUENCY=1,
+                            USE_MEDIAN_FACE_BOX=False,
+                        ),
+                    ),
+                ),
+            )
 
             with self.assertRaisesRegex(FileNotFoundError, "ground_truth.txt"):
                 ISeeYouLoader(
