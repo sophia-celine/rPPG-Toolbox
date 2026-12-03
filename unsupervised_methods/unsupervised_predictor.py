@@ -56,6 +56,7 @@ def unsupervised_predict(config, data_loader, method_name):
     gt_hr_fft_all = []
     SNR_all = []
     MACC_all = []
+    bvp_results_by_video = {}
     sbar = tqdm(data_loader["unsupervised"], ncols=80)
     for it, test_batch in enumerate(sbar):
         batch_size = test_batch[0].shape[0]
@@ -104,34 +105,25 @@ def unsupervised_predict(config, data_loader, method_name):
 
             # Label-free inference batches omit the label field, shifting metadata one position earlier.
             metadata_index = 2 if config.INFERENCE.EVAL else 1
-            try:
+            if len(test_batch) > metadata_index + 2:
                 subject_name = test_batch[metadata_index][idx]
                 chunk_id = test_batch[metadata_index + 1][idx]
                 source_video_path = test_batch[metadata_index + 2][idx]
-            except Exception:
-                # Fallback to previous behaviour if filename/chunk_id are not available
+            else:
                 subject_name = f'subject{it + 1}'
                 chunk_id = '0'
                 source_video_path = ''
 
             if source_video_path:
-                folder_name = os.path.basename(os.path.dirname(source_video_path))
-                results_folder = os.path.join(
-                    os.path.dirname(source_video_path),
-                    "bvp_results"
-                )
-
-                os.makedirs(results_folder, exist_ok=True)
-
-                out_path = os.path.join(
-                    results_folder,
-                    f"BVP_{method_name}_{folder_name}.txt"
-                )
-                
+                video_name = os.path.splitext(os.path.basename(source_video_path))[0]
+                video_key = os.path.normcase(os.path.abspath(source_video_path))
             else:
-                out_path = f'BVPresults/BVP_{method_name}_{subject_name}.txt'
-            np.savetxt(out_path, bvp_for_current_method_arg, fmt='%.7e') # Isso salvará os dados para o método específico
-            print(f"Saved BVP for method '{method_name}' to {out_path}")
+                video_name = str(subject_name)
+                video_key = video_name
+            bvp_results_by_video.setdefault(video_key, {
+                "video_name": video_name,
+                "chunks": [],
+            })["chunks"].append((str(chunk_id), bvp_for_current_method_arg))
 
             if config.INFERENCE.EVAL:
                 video_frame_size = data_input.shape[0]
@@ -169,6 +161,28 @@ def unsupervised_predict(config, data_loader, method_name):
                     else:
                         raise ValueError("Inference evaluation method name wrong!")
         print("Used Unsupervised Method: " + method_name)
+
+    results_root = config.UNSUPERVISED.DATA.RESULTS_PATH
+    if not results_root:
+        raise ValueError("UNSUPERVISED.DATA.RESULTS_PATH must not be empty.")
+    def chunk_order(item):
+        chunk_id = item[0]
+        try:
+            return 0, int(chunk_id)
+        except ValueError:
+            return 1, chunk_id
+
+    for video_result in bvp_results_by_video.values():
+        ordered_chunks = sorted(video_result["chunks"], key=chunk_order)
+        bvp_signal = np.concatenate([signal for _, signal in ordered_chunks])
+        video_name = video_result["video_name"]
+        results_folder = os.path.join(results_root, video_name)
+        os.makedirs(results_folder, exist_ok=True)
+        out_path = os.path.join(
+            results_folder, f"BVP_{method_name}_{video_name}.txt"
+        )
+        np.savetxt(out_path, bvp_signal, fmt="%.7e")
+        print(f"Saved BVP for method '{method_name}' to {out_path}")
 
     if not config.INFERENCE.EVAL:
         print("Evaluation is disabled. BVP signals have been saved")

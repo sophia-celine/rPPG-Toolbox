@@ -13,6 +13,7 @@ UNSUPERVISED:
     # CACHED_PATH: "/mnt/a/dataset/preprocessed"  # Update to the desired preprocessed dataset save path.
     DATA_PATH: "/home/soph/ssd/dataset/data"  # Update to the extracted AVI/HDF5 directory.
     CACHED_PATH: "/home/soph/ssd/dataset/preprocessed"  # Update to the desired preprocessed dataset save path.
+    RESULTS_PATH: "/home/soph/ssd/dataset/results"  # BVP output root; one subfolder per video.
     EXP_DATA_NAME: "ISeeYou_H5FaceMask"
     BEGIN: 0.0
     END: 1.0
@@ -21,7 +22,7 @@ UNSUPERVISED:
       DATA_TYPE: ["Raw"]
       DATA_AUG: ["None"]
       LABEL_TYPE: "Raw"
-      DO_CHUNK: False
+      DO_CHUNK: True
       CHUNK_LENGTH: 180
       CROP_FACE:
         DO_CROP_FACE: True
@@ -38,8 +39,8 @@ UNSUPERVISED:
           DYNAMIC_DETECTION_FREQUENCY: 1  # A landmark/mask row is used for every frame.
           USE_MEDIAN_FACE_BOX: False
       RESIZE:
-        H: 134 #1076
-        W: 132 #1056
+        H: 538 #269 #1076
+        W: 528 #264 #1056
 
 INFERENCE:
   EVAL: False

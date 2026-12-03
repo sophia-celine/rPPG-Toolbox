@@ -161,6 +161,7 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
                         DATA_FORMAT="NDHWC",
                         FS=30,
                         DATASET="ISeeYou",
+                        RESULTS_PATH=os.path.join(temp_dir, "results"),
                         METRICS=[],
                         PREPROCESS=SimpleNamespace(
                             CROP_FACE=SimpleNamespace(
@@ -189,9 +190,71 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
                 )
 
             output_path = os.path.join(
-                temp_dir, "subject", "bvp_results", "BVP_POS_subject.txt"
+                temp_dir, "results", "video", "BVP_POS_video.txt"
             )
             self.assertTrue(os.path.isfile(output_path))
+
+    def test_predictor_aggregates_video_chunks_in_chunk_order(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_video = os.path.join(temp_dir, "subject", "10_0.avi")
+            os.makedirs(os.path.dirname(source_video))
+            results_path = os.path.join(temp_dir, "results")
+            config = SimpleNamespace(
+                UNSUPERVISED=SimpleNamespace(
+                    DATA=SimpleNamespace(
+                        DATA_FORMAT="NDHWC",
+                        FS=30,
+                        DATASET="ISeeYou",
+                        RESULTS_PATH=results_path,
+                        METRICS=[],
+                        PREPROCESS=SimpleNamespace(
+                            CROP_FACE=SimpleNamespace(
+                                REGION=SimpleNamespace(MODE="RECTANGLE")
+                            )
+                        ),
+                    )
+                ),
+                INFERENCE=SimpleNamespace(EVAL=False),
+                TOOLBOX_MODE="unsupervised_method",
+            )
+
+            def batch(chunk_id, value):
+                return (
+                    torch.full((1, 30, 4, 4, 3), value),
+                    ("10_0",),
+                    (chunk_id,),
+                    (source_video,),
+                )
+
+            def signal_from_frames(frames, *args):
+                return np.full(frames.shape[0], frames[0, 0, 0, 0], dtype=np.float32)
+
+            mocked_methods = {
+                name: signal_from_frames
+                for name in (
+                    "POS_WANG",
+                    "CHROME_DEHAAN",
+                    "ICA_POH",
+                    "GREEN",
+                    "LGI",
+                    "PBV",
+                    "OMIT",
+                )
+            }
+
+            with patch.multiple(unsupervised_predictor, **mocked_methods):
+                unsupervised_predictor.unsupervised_predict(
+                    config,
+                    {"unsupervised": [batch("1", 2), batch("0", 1)]},
+                    "POS",
+                )
+
+            output_path = os.path.join(
+                results_path, "10_0", "BVP_POS_10_0.txt"
+            )
+            signal = np.loadtxt(output_path)
+            np.testing.assert_array_equal(signal[:30], np.ones(30))
+            np.testing.assert_array_equal(signal[30:], np.full(30, 2))
 
 
 if __name__ == "__main__":
