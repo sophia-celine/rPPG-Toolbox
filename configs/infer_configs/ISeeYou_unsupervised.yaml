@@ -9,8 +9,10 @@ UNSUPERVISED:
     DATASET: "ISeeYou"
     DO_PREPROCESS: True
     DATA_FORMAT: "NDHWC"
-    DATA_PATH: "/mnt/a/dataset/test"  # Update to the extracted AVI/HDF5 directory.
-    CACHED_PATH: "/mnt/a/dataset/preprocessed"  # Update to the desired preprocessed dataset save path.
+    # DATA_PATH: "/mnt/a/dataset/test"  # Update to the extracted AVI/HDF5 directory.
+    # CACHED_PATH: "/mnt/a/dataset/preprocessed"  # Update to the desired preprocessed dataset save path.
+    DATA_PATH: "/home/soph/ssd/dataset/data"  # Update to the extracted AVI/HDF5 directory.
+    CACHED_PATH: "/home/soph/ssd/dataset/preprocessed"  # Update to the desired preprocessed dataset save path.
     EXP_DATA_NAME: "ISeeYou_H5FaceMask"
     BEGIN: 0.0
     END: 1.0
@@ -36,8 +38,8 @@ UNSUPERVISED:
           DYNAMIC_DETECTION_FREQUENCY: 1  # A landmark/mask row is used for every frame.
           USE_MEDIAN_FACE_BOX: False
       RESIZE:
-        H: 72
-        W: 72
+        H: 134 #1076
+        W: 132 #1056
 
 INFERENCE:
   EVAL: False

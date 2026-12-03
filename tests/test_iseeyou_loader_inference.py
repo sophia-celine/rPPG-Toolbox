@@ -29,25 +29,67 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
             loader.cached_path = os.path.join(temp_dir, "cache")
             loader.inputs = []
             loader.labels = []
-            loader.read_video = lambda *args: np.zeros((2, 4, 4, 4), dtype=np.float32)
+            loader._read_annotations = lambda *args: {"frame_count": 2}
+            loader._iter_video_frames = lambda *args, **kwargs: iter(
+                np.zeros((2, 4, 4, 4), dtype=np.float32)
+            )
+            loader.read_video = lambda *args: self.fail(
+                "Raw frames should be streamed directly to the cache."
+            )
             loader.generate_pos_psuedo_labels = lambda *args, **kwargs: self.fail(
                 "Pseudo labels must not be generated when evaluation is disabled."
             )
-            loader.preprocess = lambda frames, labels, _: (
-                np.array([frames]),
-                None,
+            preprocess_config = SimpleNamespace(
+                DATA_AUG=["None"],
+                DATA_TYPE=["Raw"],
+                LABEL_TYPE="Raw",
+                DO_CHUNK=False,
+                RESIZE=SimpleNamespace(W=4, H=4),
             )
 
             file_list = {}
             loader.preprocess_dataset_subprocess(
                 [{"index": "subject", "path": subject_dir}],
-                SimpleNamespace(DATA_AUG=["None"]),
+                preprocess_config,
                 0,
                 file_list,
             )
 
             self.assertEqual(len(file_list[0]), 1)
             self.assertEqual(os.listdir(loader.cached_path), ["subject_input0.npy"])
+            self.assertEqual(
+                np.load(file_list[0][0]).shape, (2, 4, 4, 4)
+            )
+
+    def test_streamed_chunks_keep_frame_label_alignment(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            loader = ISeeYouLoader.__new__(ISeeYouLoader)
+            loader.cached_path = temp_dir
+            config_preprocess = SimpleNamespace(
+                CHUNK_LENGTH=2,
+                RESIZE=SimpleNamespace(W=1, H=1),
+            )
+            frames = np.zeros((5, 1, 1, 4), dtype=np.float32)
+            frames[:, 0, 0, 0] = np.arange(5)
+            labels = np.arange(5, dtype=np.float32)
+
+            input_paths = loader._save_streamed_chunks(
+                iter(frames), labels, 5, config_preprocess, "subject"
+            )
+
+            self.assertEqual(len(input_paths), 2)
+            np.testing.assert_array_equal(
+                np.load(input_paths[0])[:, 0, 0, 0], [0, 1]
+            )
+            np.testing.assert_array_equal(
+                np.load(input_paths[1])[:, 0, 0, 0], [2, 3]
+            )
+            np.testing.assert_array_equal(
+                np.load(os.path.join(temp_dir, "subject_label0.npy")), [0, 1]
+            )
+            np.testing.assert_array_equal(
+                np.load(os.path.join(temp_dir, "subject_label1.npy")), [2, 3]
+            )
 
     def test_dataset_item_does_not_load_label_when_evaluation_is_disabled(self):
         with tempfile.TemporaryDirectory() as temp_dir:

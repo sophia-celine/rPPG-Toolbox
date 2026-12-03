@@ -142,6 +142,19 @@ class ISeeYouMaskTests(unittest.TestCase):
             face_blur.create_dataset("polygon_offsets", data=offsets)
             face_blur.create_dataset("polygon_points", data=np.concatenate(polygons))
 
+    def test_resize_preserves_small_valid_regions_without_blurred_color_bleed(self):
+        image = np.full((16, 16, 3), 200, dtype=np.uint8)
+        image[8, 8] = [12, 34, 56]
+        valid_mask = np.zeros((16, 16), dtype=bool)
+        valid_mask[8, 8] = True
+
+        resized_rgb, resized_mask = ISeeYouLoader._resize_valid_crop(
+            image, valid_mask, width=1, height=1
+        )
+
+        self.assertTrue(resized_mask[0, 0])
+        np.testing.assert_allclose(resized_rgb[0, 0], [12, 34, 56])
+
     def test_video_frames_use_their_hdf5_masks_without_running_detection(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             video_path = os.path.join(temp_dir, "sample.avi")

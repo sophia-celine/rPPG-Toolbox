@@ -1,4 +1,5 @@
 import os
+import tempfile
 
 import cv2
 import h5py
@@ -151,6 +152,14 @@ class ISeeYouLoader(BaseLoader):
         data_dir = data_dirs[i]
         saved_filename = data_dir["index"]
         video_path, h5_path = self.record_paths[saved_filename]
+
+        if self._can_stream_raw_frames(config_preprocess):
+            file_list_dict[i] = self._preprocess_video_stream(
+                data_dir, video_path, h5_path, config_preprocess, saved_filename
+            )
+            print(f"Successfully finished processing {saved_filename}")
+            return
+
         frames = self.read_video(video_path, h5_path, config_preprocess)
 
         if self.evaluation_enabled:
@@ -173,6 +182,154 @@ class ISeeYouLoader(BaseLoader):
         )
         file_list_dict[i] = input_name_list
         print(f"Successfully finished processing {saved_filename}")
+
+    @staticmethod
+    def _can_stream_raw_frames(config_preprocess):
+        return (
+            list(getattr(config_preprocess, "DATA_TYPE", [])) == ["Raw"]
+            and getattr(config_preprocess, "LABEL_TYPE", None)
+            in ("Raw", "DiffNormalized", "Standardized")
+            and hasattr(config_preprocess, "DO_CHUNK")
+            and hasattr(config_preprocess, "RESIZE")
+        )
+
+    def _preprocess_video_stream(
+        self, data_dir, video_path, h5_path, config_preprocess, saved_filename
+    ):
+        annotations = self._read_annotations(h5_path, video_path)
+        frame_count = annotations["frame_count"]
+        if self.evaluation_enabled:
+            ground_truth_path = os.path.join(data_dir["path"], "ground_truth.txt")
+            if not os.path.isfile(ground_truth_path):
+                raise FileNotFoundError(
+                    f"INFERENCE.EVAL=True requires a real ground truth: {ground_truth_path}"
+                )
+            bvps = self.read_wave(ground_truth_path)
+            if len(bvps) == 0:
+                raise ValueError(f"Ground-truth file is empty: {ground_truth_path}")
+            if len(bvps) != frame_count:
+                bvps = BaseLoader.resample_ppg(bvps, frame_count)
+        else:
+            bvps = None
+
+        if bvps is not None:
+            if config_preprocess.LABEL_TYPE == "DiffNormalized":
+                bvps = BaseLoader.diff_normalize_label(bvps)
+            elif config_preprocess.LABEL_TYPE == "Standardized":
+                bvps = BaseLoader.standardized_label(bvps)
+
+        os.makedirs(self.cached_path, exist_ok=True)
+        frame_iterator = self._iter_video_frames(
+            video_path, h5_path, config_preprocess, annotations=annotations
+        )
+        if config_preprocess.DO_CHUNK:
+            return self._save_streamed_chunks(
+                frame_iterator,
+                bvps,
+                frame_count,
+                config_preprocess,
+                saved_filename,
+            )
+        return self._save_streamed_recording(
+            frame_iterator, bvps, frame_count, config_preprocess, saved_filename
+        )
+
+    def _save_streamed_recording(
+        self, frame_iterator, bvps, frame_count, config_preprocess, filename
+    ):
+        height = config_preprocess.RESIZE.H
+        width = config_preprocess.RESIZE.W
+        output_path = os.path.join(self.cached_path, f"{filename}_input0.npy")
+        temporary_path = self._temporary_npy_path()
+        try:
+            frames = np.lib.format.open_memmap(
+                temporary_path,
+                mode="w+",
+                dtype=np.float32,
+                shape=(frame_count, height, width, 4),
+            )
+            written = 0
+            for frame in frame_iterator:
+                frames[written] = frame
+                written += 1
+            if written != frame_count:
+                raise ValueError(
+                    f"Expected {frame_count} processed frames for {filename}, "
+                    f"received {written}."
+                )
+            frames.flush()
+            del frames
+            os.replace(temporary_path, output_path)
+        finally:
+            if os.path.exists(temporary_path):
+                os.remove(temporary_path)
+
+        if bvps is not None:
+            self._save_npy_atomically(
+                os.path.join(self.cached_path, f"{filename}_label0.npy"), bvps
+            )
+        return [output_path]
+
+    def _save_streamed_chunks(
+        self, frame_iterator, bvps, frame_count, config_preprocess, filename
+    ):
+        chunk_length = config_preprocess.CHUNK_LENGTH
+        height = config_preprocess.RESIZE.H
+        width = config_preprocess.RESIZE.W
+        frame_buffer = np.empty((chunk_length, height, width, 4), dtype=np.float32)
+        input_paths = []
+        written = 0
+        chunk_index = 0
+        for frame in frame_iterator:
+            frame_buffer[written] = frame
+            written += 1
+            if written == chunk_length:
+                input_path = os.path.join(
+                    self.cached_path, f"{filename}_input{chunk_index}.npy"
+                )
+                self._save_npy_atomically(input_path, frame_buffer)
+                input_paths.append(input_path)
+                if bvps is not None:
+                    label_path = os.path.join(
+                        self.cached_path, f"{filename}_label{chunk_index}.npy"
+                    )
+                    label_start = chunk_index * chunk_length
+                    self._save_npy_atomically(
+                        label_path, bvps[label_start:label_start + chunk_length]
+                    )
+                chunk_index += 1
+                written = 0
+
+        processed_count = chunk_index * chunk_length + written
+        if processed_count != frame_count:
+            raise ValueError(
+                f"Expected {frame_count} processed frames for {filename}, "
+                f"received {processed_count}."
+            )
+        return input_paths
+
+    def _temporary_npy_path(self):
+        with tempfile.NamedTemporaryFile(
+            dir=self.cached_path, prefix=".iseeyou-", suffix=".npy", delete=False
+        ) as temporary_file:
+            return temporary_file.name
+
+    @staticmethod
+    def _save_npy_atomically(path, array):
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=os.path.dirname(path),
+                prefix=".iseeyou-",
+                suffix=".npy",
+                delete=False,
+            ) as temporary_file:
+                temporary_path = temporary_file.name
+                np.save(temporary_file, array)
+            os.replace(temporary_path, path)
+        finally:
+            if temporary_path is not None and os.path.exists(temporary_path):
+                os.remove(temporary_path)
 
     @staticmethod
     def _decode_h5_string(value):
@@ -457,8 +614,50 @@ class ISeeYouLoader(BaseLoader):
         return x_start, y_start, x_end, y_end
 
     def read_video(self, video_path, h5_path, config_preprocess):
-        """Crop and mask each AVI frame using its corresponding HDF5 row."""
+        """Return all cropped frames, preserving the legacy array-based interface."""
         annotations = self._read_annotations(h5_path, video_path)
+        frames = np.empty(
+            (
+                annotations["frame_count"],
+                config_preprocess.RESIZE.H,
+                config_preprocess.RESIZE.W,
+                4,
+            ),
+            dtype=np.float32,
+        )
+        for frame_index, frame in enumerate(self._iter_video_frames(
+            video_path, h5_path, config_preprocess, annotations=annotations
+        )):
+            frames[frame_index] = frame
+        return frames
+
+    @staticmethod
+    def _resize_valid_crop(cropped_rgb, cropped_mask, width, height):
+        mask_weights = cropped_mask.astype(np.float32)
+        valid_coverage = cv2.resize(
+            mask_weights, (width, height), interpolation=cv2.INTER_AREA
+        )
+        valid_rgb = cv2.resize(
+            cropped_rgb.astype(np.float32) * mask_weights[..., np.newaxis],
+            (width, height),
+            interpolation=cv2.INTER_AREA,
+        )
+        resized_rgb = np.zeros((height, width, 3), dtype=np.float32)
+        valid_pixels = valid_coverage > 0
+        np.divide(
+            valid_rgb,
+            valid_coverage[..., np.newaxis],
+            out=resized_rgb,
+            where=valid_pixels[..., np.newaxis],
+        )
+        return resized_rgb, valid_pixels
+
+    def _iter_video_frames(
+        self, video_path, h5_path, config_preprocess, annotations=None
+    ):
+        """Yield cropped RGB frames and their valid-region masks one frame at a time."""
+        if annotations is None:
+            annotations = self._read_annotations(h5_path, video_path)
         crop_config = config_preprocess.CROP_FACE
         region_config = crop_config.REGION
         width = config_preprocess.RESIZE.W
@@ -517,22 +716,24 @@ class ISeeYouLoader(BaseLoader):
                 x_start, y_start, x_end, y_end = crop_box
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 cropped_rgb = frame_rgb[y_start:y_end, x_start:x_end]
-                cropped_mask = valid_mask[y_start:y_end, x_start:x_end].astype(np.uint8)
-                resized_rgb = cv2.resize(
-                    cropped_rgb, (width, height), interpolation=cv2.INTER_AREA
-                ).astype(np.float32)
-                resized_mask = cv2.resize(
-                    cropped_mask, (width, height), interpolation=cv2.INTER_NEAREST
+                cropped_mask = valid_mask[y_start:y_end, x_start:x_end]
+                resized_rgb, resized_mask = self._resize_valid_crop(
+                    cropped_rgb, cropped_mask, width, height
                 )
                 if not np.any(resized_mask):
+                    crop_height, crop_width = cropped_mask.shape
                     raise ValueError(
                         f"Resizing removed all valid face pixels in frame {frame_index} "
-                        f"of {video_path}."
+                        f"of {video_path}: {np.count_nonzero(cropped_mask)} valid pixels "
+                        f"within a {crop_width}x{crop_height} crop "
+                        f"(face={np.count_nonzero(face_mask)} pixels, "
+                        f"blurred_face={np.count_nonzero((face_mask > 0) & (blur_mask > 0))}, "
+                        f"output={width}x{height})."
                     )
-                frames.append(np.concatenate((
+                yield np.concatenate((
                     resized_rgb,
                     (resized_mask > 0).astype(np.float32)[..., np.newaxis],
-                ), axis=-1))
+                ), axis=-1)
                 frame_index += 1
         finally:
             capture.release()
@@ -542,9 +743,6 @@ class ISeeYouLoader(BaseLoader):
                 f"Video {video_path} has {frame_index} decoded frames, but its HDF5 "
                 f"annotations contain {annotations['frame_count']}."
             )
-        if not frames:
-            raise ValueError(f"Video contains no frames: {video_path}")
-        return np.asarray(frames, dtype=np.float32)
 
     def preprocess(self, frames, bvps, config_preprocess):
         """Normalize and chunk already-cropped RGB frames and their validity masks."""
