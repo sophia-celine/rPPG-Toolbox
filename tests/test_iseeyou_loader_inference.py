@@ -57,9 +57,9 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
 
             self.assertEqual(len(file_list[0]), 1)
             self.assertEqual(os.listdir(loader.cached_path), ["subject_input0.npy"])
-            self.assertEqual(
-                np.load(file_list[0][0]).shape, (2, 4, 4, 4)
-            )
+            saved_frames = np.load(file_list[0][0])
+            self.assertEqual(saved_frames.shape, (2, 4, 4, 4))
+            self.assertEqual(saved_frames.dtype, np.uint8)
 
     def test_streamed_chunks_keep_frame_label_alignment(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -78,18 +78,31 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
             )
 
             self.assertEqual(len(input_paths), 2)
-            np.testing.assert_array_equal(
-                np.load(input_paths[0])[:, 0, 0, 0], [0, 1]
-            )
-            np.testing.assert_array_equal(
-                np.load(input_paths[1])[:, 0, 0, 0], [2, 3]
-            )
+            first_chunk = np.load(input_paths[0])
+            second_chunk = np.load(input_paths[1])
+            self.assertEqual(first_chunk.dtype, np.uint8)
+            self.assertEqual(second_chunk.dtype, np.uint8)
+            np.testing.assert_array_equal(first_chunk[:, 0, 0, 0], [0, 1])
+            np.testing.assert_array_equal(second_chunk[:, 0, 0, 0], [2, 3])
             np.testing.assert_array_equal(
                 np.load(os.path.join(temp_dir, "subject_label0.npy")), [0, 1]
             )
             np.testing.assert_array_equal(
                 np.load(os.path.join(temp_dir, "subject_label1.npy")), [2, 3]
             )
+
+    def test_frame_encoding_rounds_rgb_and_keeps_mask_binary(self):
+        frame = np.array(
+            [[[1.2, 8.6, 255.0, 1.0], [2.7, 9.1, 0.0, 0.0]]],
+            dtype=np.float32,
+        )
+
+        encoded = ISeeYouLoader._encode_frame_uint8(frame)
+
+        self.assertEqual(encoded.dtype, np.uint8)
+        np.testing.assert_array_equal(
+            encoded, np.array([[[1, 9, 255, 1], [3, 9, 0, 0]]], dtype=np.uint8)
+        )
 
     def test_dataset_item_does_not_load_label_when_evaluation_is_disabled(self):
         with tempfile.TemporaryDirectory() as temp_dir:

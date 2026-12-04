@@ -29,6 +29,7 @@ UNSUPERVISED:
         BACKEND: "H5"  # Uses saved landmarks; does not run a face detector.
         USE_LARGE_FACE_BOX: False
         LARGE_BOX_COEF: 1.5
+        DEBUG_H5: False  # Show the first frame's face and blur masks during preprocessing.
         REGION:
           MODE: "POLYGON"
           SOURCE: "H5_LANDMARKS"
@@ -39,8 +40,8 @@ UNSUPERVISED:
           DYNAMIC_DETECTION_FREQUENCY: 1  # A landmark/mask row is used for every frame.
           USE_MEDIAN_FACE_BOX: False
       RESIZE:
-        H: 538 #269 #1076
-        W: 528 #264 #1056
+        H: 269 #1076
+        W: 264 #1056
 
 INFERENCE:
   EVAL: False

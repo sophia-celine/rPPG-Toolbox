@@ -126,7 +126,7 @@ class ISeeYouMaskTests(unittest.TestCase):
                         dtype=np.int32,
                     ),
                 ])
-                roles.extend([b"include", b"outside_face_ring", b"exclude"])
+                roles.extend([b"include", b"include", b"exclude"])
                 frame_indices.extend([frame_index] * 3)
                 stroke_widths.extend([0, 2, 0])
 
@@ -135,7 +135,12 @@ class ISeeYouMaskTests(unittest.TestCase):
             )).astype(np.uint64)
             face_blur.create_dataset("frame_indices", data=frame_indices)
             face_blur.create_dataset(
-                "region_names", data=np.asarray([b"test"] * len(polygons))
+                "region_names",
+                data=np.asarray([
+                    b"blur_include",
+                    b"outside_face_ring",
+                    b"blur_exclude",
+                ] * self.frame_count),
             )
             face_blur.create_dataset("region_roles", data=np.asarray(roles))
             face_blur.create_dataset("stroke_width_px", data=stroke_widths)
@@ -155,6 +160,33 @@ class ISeeYouMaskTests(unittest.TestCase):
         self.assertTrue(resized_mask[0, 0])
         np.testing.assert_allclose(resized_rgb[0, 0], [12, 34, 56])
 
+    def test_invalid_mask_diagnostic_is_shown_and_waits_for_user(self):
+        frame = np.zeros((24, 32, 3), dtype=np.uint8)
+        face_mask = np.zeros((24, 32), dtype=np.uint8)
+        face_mask[4:20, 8:24] = 1
+        blur_mask = face_mask.copy()
+        valid_mask = np.zeros_like(face_mask, dtype=bool)
+
+        with patch.dict(os.environ, {"DISPLAY": ":1"}), patch(
+            "dataset.data_loader.ISeeYouLoader.cv2.namedWindow"
+        ) as named_window, patch(
+            "dataset.data_loader.ISeeYouLoader.cv2.imshow"
+        ) as show_image, patch(
+            "dataset.data_loader.ISeeYouLoader.cv2.waitKey", return_value=0
+        ) as wait_key, patch(
+            "dataset.data_loader.ISeeYouLoader.cv2.destroyWindow"
+        ) as destroy_window:
+            ISeeYouLoader._show_mask_diagnostic(
+                frame, face_mask, blur_mask, valid_mask, 5708, "/data/23_0.avi"
+            )
+
+        named_window.assert_called_once()
+        show_image.assert_called_once()
+        diagnostic = show_image.call_args.args[1]
+        self.assertEqual(diagnostic.shape, (112, 64, 3))
+        wait_key.assert_called_once_with(0)
+        destroy_window.assert_called_once()
+
     def test_video_frames_use_their_hdf5_masks_without_running_detection(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             video_path = os.path.join(temp_dir, "sample.avi")
@@ -168,6 +200,7 @@ class ISeeYouMaskTests(unittest.TestCase):
                 REGION=region_config,
                 USE_LARGE_FACE_BOX=False,
                 LARGE_BOX_COEF=1.5,
+                DEBUG_H5=False,
             )
             preprocess_config = SimpleNamespace(
                 CROP_FACE=crop_config,
@@ -188,9 +221,27 @@ class ISeeYouMaskTests(unittest.TestCase):
                 loader,
                 "_get_mediapipe_detector",
                 side_effect=AssertionError("Runtime MediaPipe detection must not run."),
-            ):
+            ), patch.object(
+                ISeeYouLoader, "_show_mask_diagnostic"
+            ) as show_mask_diagnostic:
                 frames = loader.read_video(video_path, h5_path, preprocess_config)
 
+            show_mask_diagnostic.assert_not_called()
+            crop_config.DEBUG_H5 = True
+            with patch(
+                "dataset.data_loader.ISeeYouLoader.cv2.VideoCapture",
+                return_value=FakeVideoCapture(frames_bgr),
+            ), patch.object(
+                loader,
+                "_get_mediapipe_detector",
+                side_effect=AssertionError("Runtime MediaPipe detection must not run."),
+            ), patch.object(
+                ISeeYouLoader, "_show_mask_diagnostic"
+            ) as show_mask_diagnostic:
+                frames = loader.read_video(video_path, h5_path, preprocess_config)
+
+            self.assertEqual(show_mask_diagnostic.call_count, 1)
+            self.assertEqual(show_mask_diagnostic.call_args.args[4], 0)
             self.assertEqual(frames.shape, (self.frame_count, 32, 32, 4))
             mask = frames[..., 3]
             self.assertTrue(np.all(np.isin(np.unique(mask), [0.0, 1.0])))
@@ -207,8 +258,55 @@ class ISeeYouMaskTests(unittest.TestCase):
             )
 
             annotations = loader._read_annotations(h5_path, video_path)
-            self.assertEqual(loader._build_blur_mask(0, annotations)[6, 6], 1)
+            blur_mask = loader._build_blur_mask(0, annotations)
+            self.assertEqual(blur_mask[6, 6], 255)
+            self.assertEqual(blur_mask[6, 4], 0)
+            self.assertEqual(blur_mask[27, 28], 255)
+            self.assertEqual(blur_mask[29, 30], 0)
+            self.assertEqual(blur_mask[2, 32], 255)
+            self.assertEqual(blur_mask[3, 32], 0)
             self.assertEqual(loader._build_blur_mask(1, annotations)[6, 6], 0)
+
+    def test_invalid_face_mask_still_shows_diagnostic_when_debug_is_disabled(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            video_path = os.path.join(temp_dir, "sample.avi")
+            h5_path = os.path.join(temp_dir, "sample_landmarks.h5")
+            self._create_annotations(h5_path)
+
+            loader = ISeeYouLoader.__new__(ISeeYouLoader)
+            loader.config_data = SimpleNamespace(FS=30)
+            crop_config = SimpleNamespace(
+                REGION=SimpleNamespace(EXCLUDE_EYES=True, EXCLUDE_MOUTH=True),
+                USE_LARGE_FACE_BOX=False,
+                LARGE_BOX_COEF=1.5,
+                DEBUG_H5=False,
+            )
+            preprocess_config = SimpleNamespace(
+                CROP_FACE=crop_config,
+                RESIZE=SimpleNamespace(W=32, H=32),
+            )
+            frames_bgr = [
+                np.zeros((self.height, self.width, 3), dtype=np.uint8)
+            ]
+
+            with patch(
+                "dataset.data_loader.ISeeYouLoader.cv2.VideoCapture",
+                return_value=FakeVideoCapture(frames_bgr),
+            ), patch.object(
+                loader,
+                "_build_blur_mask",
+                return_value=np.ones((self.height, self.width), dtype=np.uint8),
+            ), patch.object(
+                ISeeYouLoader, "_show_mask_diagnostic"
+            ) as show_mask_diagnostic:
+                with self.assertRaisesRegex(
+                    ValueError, "No unblurred face pixels remain"
+                ):
+                    list(loader._iter_video_frames(
+                        video_path, h5_path, preprocess_config
+                    ))
+
+            show_mask_diagnostic.assert_called_once()
 
     def test_face_blur_works_without_optional_manual_region_datasets(self):
         with tempfile.TemporaryDirectory() as temp_dir:

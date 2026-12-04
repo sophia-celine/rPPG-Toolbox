@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 
 import cv2
@@ -490,7 +491,27 @@ class ISeeYouLoader(BaseLoader):
             if face_blur_frame_indexing is not None and "zero-based" not in \
                     self._decode_h5_string(face_blur_frame_indexing).lower():
                 raise ValueError(f"face_blur frame indices in {h5_path} are not zero-based.")
+            required_face_blur_datasets = (
+                "frame_indices",
+                "region_names",
+                "region_roles",
+                "stroke_width_px",
+                "polygon_offsets",
+                "polygon_points",
+            )
+            missing_face_blur_datasets = [
+                name for name in required_face_blur_datasets if name not in face_blur
+            ]
+            if missing_face_blur_datasets:
+                raise ValueError(
+                    f"Missing face_blur datasets in {h5_path}: "
+                    f"{missing_face_blur_datasets}."
+                )
             frame_indices = np.asarray(face_blur["frame_indices"], dtype=np.int64)
+            region_names = [
+                self._decode_h5_string(name).strip().lower().replace("-", "_").replace(" ", "_")
+                for name in np.asarray(face_blur["region_names"])
+            ]
             region_roles = [
                 self._decode_h5_string(role).strip().lower().replace("-", "_").replace(" ", "_")
                 for role in np.asarray(face_blur["region_roles"])
@@ -498,12 +519,19 @@ class ISeeYouLoader(BaseLoader):
             stroke_widths = np.asarray(face_blur["stroke_width_px"], dtype=np.int32)
             if (
                 frame_indices.ndim != 1
+                or len(region_names) != len(frame_indices)
                 or len(region_roles) != len(frame_indices)
                 or stroke_widths.shape != frame_indices.shape
                 or np.any(frame_indices < 0)
                 or np.any(frame_indices >= frame_count)
+                or np.any(stroke_widths < 0)
             ):
                 raise ValueError(f"Inconsistent face_blur polygon metadata in {h5_path}.")
+            if any(role not in ("include", "exclude") for role in region_roles):
+                raise ValueError(
+                    f"Unsupported face_blur polygon role in {h5_path}; "
+                    "roles must be 'include' or 'exclude'."
+                )
             face_polygons = self._extract_polygons(
                 face_blur["polygon_points"],
                 face_blur["polygon_offsets"],
@@ -514,6 +542,7 @@ class ISeeYouLoader(BaseLoader):
             face_blur_by_frame = [[] for _ in range(frame_count)]
             for polygon_index, frame_index in enumerate(frame_indices):
                 face_blur_by_frame[frame_index].append((
+                    region_names[polygon_index],
                     region_roles[polygon_index],
                     face_polygons[polygon_index],
                     int(stroke_widths[polygon_index]),
@@ -558,45 +587,42 @@ class ISeeYouLoader(BaseLoader):
         blur_mask = np.zeros((height, width), dtype=np.uint8)
         for start_frame, end_frame, polygon in annotations["manual_regions"]:
             if start_frame <= frame_index <= end_frame:
-                self._draw_polygon(blur_mask, polygon)
+                self._draw_polygon(blur_mask, polygon, value=255)
 
-        face_blur_mask = np.zeros((height, width), dtype=np.float32)
-        include_polygons = []
-        exclude_polygons = []
-        outside_face_rings = []
-        for role, polygon, stroke_width in annotations["face_blur_by_frame"][frame_index]:
-            if role == "include" or role.startswith("include_"):
-                include_polygons.append(polygon)
-            elif role == "exclude" or role.startswith("exclude_"):
-                exclude_polygons.append(polygon)
-            elif "outside_face_ring" in role:
-                if stroke_width <= 0:
-                    raise ValueError(
-                        f"Invalid outside_face_ring stroke width in frame {frame_index}."
-                    )
-                outside_face_rings.append((polygon, stroke_width))
+        feature_mask = np.zeros((height, width), dtype=np.uint8)
+        face_border_mask = np.zeros_like(feature_mask)
+        face_interior_mask = np.zeros_like(feature_mask)
+        exclusion_mask = np.zeros_like(feature_mask)
+        for region_name, role, polygon, stroke_width in \
+                annotations["face_blur_by_frame"][frame_index]:
+            polygon = np.asarray(polygon, dtype=np.int32).reshape((-1, 1, 2))
+            if role == "exclude":
+                cv2.fillPoly(exclusion_mask, [polygon], 255)
+            elif role == "include" and region_name == "outside_face_ring":
+                cv2.polylines(
+                    face_border_mask,
+                    [polygon],
+                    isClosed=True,
+                    color=255,
+                    thickness=max(1, stroke_width),
+                )
+                cv2.fillPoly(face_interior_mask, [polygon], 255)
+            elif role == "include":
+                cv2.fillPoly(feature_mask, [polygon], 255)
             else:
                 raise ValueError(
-                    f"Unsupported face_blur region role '{role}' in frame {frame_index}."
+                    f"Unsupported face_blur region role '{role}' for region "
+                    f"'{region_name}' in frame {frame_index}."
                 )
 
-        for polygon in include_polygons:
-            self._draw_polygon(face_blur_mask, polygon)
-        for polygon, stroke_width in outside_face_rings:
-            cv2.polylines(
-                face_blur_mask,
-                [np.asarray(polygon, dtype=np.int32).reshape((-1, 1, 2))],
-                isClosed=True,
-                color=1.0,
-                thickness=stroke_width,
-            )
-        for polygon in exclude_polygons:
-            self._draw_polygon(face_blur_mask, polygon, value=0)
-
-        if include_polygons or outside_face_rings or exclude_polygons:
-            feathered_mask = cv2.GaussianBlur(face_blur_mask, (15, 15), 0)
-            blur_mask |= (feathered_mask > 0).astype(np.uint8)
-        return blur_mask
+        face_ring_mask = cv2.bitwise_and(
+            face_border_mask, cv2.bitwise_not(face_interior_mask)
+        )
+        standard_mask = cv2.bitwise_or(feature_mask, face_ring_mask)
+        standard_mask = cv2.bitwise_and(
+            standard_mask, cv2.bitwise_not(exclusion_mask)
+        )
+        return cv2.bitwise_or(blur_mask, standard_mask)
 
     @staticmethod
     def _face_crop_box(face_mask, use_larger_box, larger_box_coef):
@@ -619,6 +645,132 @@ class ISeeYouLoader(BaseLoader):
             y_start = max(0, int(np.floor(center_y - box_height / 2)))
             y_end = min(frame_height, int(np.ceil(center_y + box_height / 2)))
         return x_start, y_start, x_end, y_end
+
+    @staticmethod
+    def _mask_diagnostic_panel(frame_bgr, mask, color, title, scale):
+        overlay = frame_bgr.copy()
+        overlay[mask] = color
+        panel = cv2.addWeighted(frame_bgr, 0.6, overlay, 0.4, 0)
+        if scale < 1:
+            panel = cv2.resize(
+                panel,
+                (int(panel.shape[1] * scale), int(panel.shape[0] * scale)),
+                interpolation=cv2.INTER_AREA,
+            )
+        title_bar = np.zeros((32, panel.shape[1], 3), dtype=np.uint8)
+        cv2.putText(
+            title_bar,
+            title,
+            (10, 23),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        return np.vstack((title_bar, panel))
+
+    @classmethod
+    def _build_mask_diagnostic(cls, frame_bgr, face_mask, blur_mask, valid_mask):
+        scale = min(1.0, 960 / frame_bgr.shape[1])
+        face_mask = face_mask > 0
+        blur_mask = blur_mask > 0
+        valid_mask = valid_mask > 0
+
+        final_overlay = frame_bgr.copy()
+        final_overlay[face_mask] = (255, 200, 0)
+        final_overlay[blur_mask] = (0, 0, 255)
+        final_overlay[valid_mask] = (0, 255, 0)
+        if scale < 1:
+            final_overlay = cv2.resize(
+                final_overlay,
+                (
+                    int(final_overlay.shape[1] * scale),
+                    int(final_overlay.shape[0] * scale),
+                ),
+                interpolation=cv2.INTER_AREA,
+            )
+        title_bar = np.zeros((32, final_overlay.shape[1], 3), dtype=np.uint8)
+        cv2.putText(
+            title_bar,
+            "Final: face=cyan, blur=red, valid input=green",
+            (10, 23),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        final_panel = np.vstack((title_bar, final_overlay))
+
+        original = frame_bgr
+        if scale < 1:
+            original = cv2.resize(
+                original,
+                (int(original.shape[1] * scale), int(original.shape[0] * scale)),
+                interpolation=cv2.INTER_AREA,
+            )
+        original_title = np.zeros((32, original.shape[1], 3), dtype=np.uint8)
+        cv2.putText(
+            original_title,
+            "Original frame",
+            (10, 23),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        original_panel = np.vstack((original_title, original))
+        face_panel = cls._mask_diagnostic_panel(
+            frame_bgr, face_mask, (255, 200, 0), "Face mask", scale
+        )
+        blur_panel = cls._mask_diagnostic_panel(
+            frame_bgr, blur_mask, (0, 0, 255), "Blur mask", scale
+        )
+        return np.vstack((
+            np.hstack((original_panel, face_panel)),
+            np.hstack((blur_panel, final_panel)),
+        ))
+
+    @classmethod
+    def _show_mask_diagnostic(cls, frame_bgr, face_mask, blur_mask, valid_mask,
+                              frame_index, video_path):
+        diagnostic = cls._build_mask_diagnostic(
+            frame_bgr, face_mask, blur_mask, valid_mask
+        )
+        window_name = f"ISeeYou masks: {os.path.basename(video_path)}"
+        has_display = (
+            os.name == "nt"
+            or sys.platform == "darwin"
+            or os.environ.get("DISPLAY")
+            or os.environ.get("WAYLAND_DISPLAY")
+        )
+        if has_display:
+            try:
+                cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+                cv2.imshow(window_name, diagnostic)
+                print(
+                    f"Inspecting masks for frame {frame_index} of {video_path}. "
+                    "Press any key in the image window to continue."
+                )
+                cv2.waitKey(0)
+                cv2.destroyWindow(window_name)
+                return
+            except cv2.error:
+                cv2.destroyAllWindows()
+
+        file_descriptor, image_path = tempfile.mkstemp(
+            prefix="iseeyou-invalid-mask-", suffix=".png"
+        )
+        os.close(file_descriptor)
+        if not cv2.imwrite(image_path, diagnostic):
+            os.remove(image_path)
+            raise OSError(f"Could not save invalid-mask diagnostic image: {image_path}")
+        print(
+            f"Could not display the mask preview window. "
+            f"Saved it to {image_path}."
+        )
 
     def read_video(self, video_path, h5_path, config_preprocess):
         """Return all cropped frames, preserving the legacy array-based interface."""
@@ -699,6 +851,21 @@ class ISeeYouLoader(BaseLoader):
                     annotations["landmarks"][frame_index],
                     region_config,
                 )
+                blur_mask = self._build_blur_mask(frame_index, annotations)
+                valid_mask = (face_mask > 0) & (blur_mask == 0)
+                if (
+                    (frame_index == 0 and getattr(crop_config, "DEBUG_H5", False))
+                    or not np.any(valid_mask)
+                ):
+                    self._show_mask_diagnostic(
+                        frame_bgr,
+                        face_mask,
+                        blur_mask,
+                        valid_mask,
+                        frame_index,
+                        video_path,
+                    )
+
                 crop_box = self._face_crop_box(
                     face_mask,
                     crop_config.USE_LARGE_FACE_BOX,
@@ -712,8 +879,6 @@ class ISeeYouLoader(BaseLoader):
                         f"(face_detected={detected}, source_frame={source_frame})."
                     )
 
-                blur_mask = self._build_blur_mask(frame_index, annotations)
-                valid_mask = (face_mask > 0) & (blur_mask == 0)
                 if not np.any(valid_mask):
                     raise ValueError(
                         f"No unblurred face pixels remain in frame {frame_index} "
