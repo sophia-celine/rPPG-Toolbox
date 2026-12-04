@@ -14,6 +14,10 @@ class _NoUnblurredFacePixelsError(ValueError):
     pass
 
 
+class _InvalidVideoAnnotationsError(ValueError):
+    pass
+
+
 class ISeeYouLoader(BaseLoader):
     """Load ISeeYou videos and masks from their saved HDF5 annotations."""
 
@@ -163,7 +167,7 @@ class ISeeYouLoader(BaseLoader):
                 file_list_dict[i] = self._preprocess_video_stream(
                     data_dir, video_path, h5_path, config_preprocess, saved_filename
                 )
-            except _NoUnblurredFacePixelsError as error:
+            except (_NoUnblurredFacePixelsError, _InvalidVideoAnnotationsError) as error:
                 self._skip_video_with_invalid_mask(
                     saved_filename, i, file_list_dict, error
                 )
@@ -173,7 +177,7 @@ class ISeeYouLoader(BaseLoader):
 
         try:
             frames = self.read_video(video_path, h5_path, config_preprocess)
-        except _NoUnblurredFacePixelsError as error:
+        except (_NoUnblurredFacePixelsError, _InvalidVideoAnnotationsError) as error:
             self._skip_video_with_invalid_mask(
                 saved_filename, i, file_list_dict, error
             )
@@ -212,7 +216,7 @@ class ISeeYouLoader(BaseLoader):
                 ):
                     os.remove(entry.path)
         file_list_dict[index] = []
-        print(f"Skipping video {filename} because its face mask is invalid: {error}")
+        print(f"Ignoring video {filename} due to invalid preprocessing metadata: {error}")
 
     @staticmethod
     def _can_stream_raw_frames(config_preprocess):
@@ -587,7 +591,7 @@ class ISeeYouLoader(BaseLoader):
                     raise ValueError(f"HDF5 blur height does not match video metadata: {h5_path}")
 
         if not np.isclose(fps, self.config_data.FS, rtol=0.01, atol=0.1):
-            raise ValueError(
+            raise _InvalidVideoAnnotationsError(
                 f"HDF5 FPS {fps} for {h5_path} does not match configured "
                 f"UNSUPERVISED.DATA.FS={self.config_data.FS}."
             )

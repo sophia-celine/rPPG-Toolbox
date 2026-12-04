@@ -9,6 +9,7 @@ import torch
 
 from dataset.data_loader.ISeeYouLoader import (
     ISeeYouLoader,
+    _InvalidVideoAnnotationsError,
     _NoUnblurredFacePixelsError,
 )
 from unsupervised_methods import unsupervised_predictor
@@ -80,6 +81,55 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
                 set(os.listdir(cache_dir)),
                 {"bad_metadata.npy", "other_input0.npy", "good_input0.npy"},
             )
+
+    def test_fps_mismatch_skips_video_and_continues(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cache_dir = os.path.join(temp_dir, "cache")
+            os.makedirs(cache_dir)
+            good_output = os.path.join(cache_dir, "good_input0.npy")
+
+            loader = ISeeYouLoader.__new__(ISeeYouLoader)
+            loader.evaluation_enabled = False
+            loader.cached_path = cache_dir
+            loader.record_paths = {
+                "bad": ("bad.avi", "bad.h5"),
+                "good": ("good.avi", "good.h5"),
+            }
+
+            def preprocess_video(data_dir, *args):
+                if data_dir["index"] == "bad":
+                    raise _InvalidVideoAnnotationsError(
+                        "HDF5 FPS 25.0 does not match configured "
+                        "UNSUPERVISED.DATA.FS=30."
+                    )
+                with open(good_output, "wb"):
+                    pass
+                return [good_output]
+
+            preprocess_config = SimpleNamespace(
+                DATA_TYPE=["Raw"],
+                LABEL_TYPE="Raw",
+                DO_CHUNK=True,
+                CHUNK_LENGTH=1,
+                RESIZE=SimpleNamespace(W=1, H=1),
+            )
+            file_list = {}
+            data_dirs = [
+                {"index": "bad", "path": "bad"},
+                {"index": "good", "path": "good"},
+            ]
+
+            with patch.object(
+                loader, "_preprocess_video_stream", side_effect=preprocess_video
+            ):
+                loader.preprocess_dataset_subprocess(
+                    data_dirs, preprocess_config, 0, file_list
+                )
+                loader.preprocess_dataset_subprocess(
+                    data_dirs, preprocess_config, 1, file_list
+                )
+
+            self.assertEqual(file_list, {0: [], 1: [good_output]})
 
     def test_inference_without_evaluation_skips_ground_truth_and_pseudo_labels(self):
         with tempfile.TemporaryDirectory() as temp_dir:
