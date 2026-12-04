@@ -10,6 +10,10 @@ from tqdm import tqdm
 from dataset.data_loader.BaseLoader import BaseLoader
 
 
+class _NoUnblurredFacePixelsError(ValueError):
+    pass
+
+
 class ISeeYouLoader(BaseLoader):
     """Load ISeeYou videos and masks from their saved HDF5 annotations."""
 
@@ -155,13 +159,25 @@ class ISeeYouLoader(BaseLoader):
         video_path, h5_path = self.record_paths[saved_filename]
 
         if self._can_stream_raw_frames(config_preprocess):
-            file_list_dict[i] = self._preprocess_video_stream(
-                data_dir, video_path, h5_path, config_preprocess, saved_filename
-            )
+            try:
+                file_list_dict[i] = self._preprocess_video_stream(
+                    data_dir, video_path, h5_path, config_preprocess, saved_filename
+                )
+            except _NoUnblurredFacePixelsError as error:
+                self._skip_video_with_invalid_mask(
+                    saved_filename, i, file_list_dict, error
+                )
+                return
             print(f"Successfully finished processing {saved_filename}")
             return
 
-        frames = self.read_video(video_path, h5_path, config_preprocess)
+        try:
+            frames = self.read_video(video_path, h5_path, config_preprocess)
+        except _NoUnblurredFacePixelsError as error:
+            self._skip_video_with_invalid_mask(
+                saved_filename, i, file_list_dict, error
+            )
+            return
 
         if self.evaluation_enabled:
             ground_truth_path = os.path.join(data_dir["path"], "ground_truth.txt")
@@ -183,6 +199,20 @@ class ISeeYouLoader(BaseLoader):
         )
         file_list_dict[i] = input_name_list
         print(f"Successfully finished processing {saved_filename}")
+
+    def _skip_video_with_invalid_mask(self, filename, index, file_list_dict, error):
+        if os.path.isdir(self.cached_path):
+            input_prefix = f"{filename}_input"
+            label_prefix = f"{filename}_label"
+            for entry in os.scandir(self.cached_path):
+                if (
+                    entry.is_file()
+                    and entry.name.endswith(".npy")
+                    and entry.name.startswith((input_prefix, label_prefix))
+                ):
+                    os.remove(entry.path)
+        file_list_dict[index] = []
+        print(f"Skipping video {filename} because its face mask is invalid: {error}")
 
     @staticmethod
     def _can_stream_raw_frames(config_preprocess):
@@ -880,7 +910,7 @@ class ISeeYouLoader(BaseLoader):
                     )
 
                 if not np.any(valid_mask):
-                    raise ValueError(
+                    raise _NoUnblurredFacePixelsError(
                         f"No unblurred face pixels remain in frame {frame_index} "
                         f"of {video_path}."
                     )

@@ -7,11 +7,80 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from dataset.data_loader.ISeeYouLoader import ISeeYouLoader
+from dataset.data_loader.ISeeYouLoader import (
+    ISeeYouLoader,
+    _NoUnblurredFacePixelsError,
+)
 from unsupervised_methods import unsupervised_predictor
 
 
 class ISeeYouInferenceLabelTests(unittest.TestCase):
+    def test_invalid_mask_skips_video_cleans_its_cache_and_continues(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cache_dir = os.path.join(temp_dir, "cache")
+            os.makedirs(cache_dir)
+            for filename in (
+                "bad_input0.npy",
+                "bad_label0.npy",
+                "bad_metadata.npy",
+                "other_input0.npy",
+            ):
+                with open(os.path.join(cache_dir, filename), "wb"):
+                    pass
+
+            loader = ISeeYouLoader.__new__(ISeeYouLoader)
+            loader.evaluation_enabled = False
+            loader.cached_path = cache_dir
+            loader.record_paths = {
+                "bad": ("bad.avi", "bad.h5"),
+                "good": ("good.avi", "good.h5"),
+            }
+            good_output = os.path.join(cache_dir, "good_input0.npy")
+
+            def preprocess_video(data_dir, *args):
+                if data_dir["index"] == "bad":
+                    raise _NoUnblurredFacePixelsError(
+                        "No unblurred face pixels remain in frame 10."
+                    )
+                with open(good_output, "wb"):
+                    pass
+                return [good_output]
+
+            preprocess_config = SimpleNamespace(
+                DATA_TYPE=["Raw"],
+                LABEL_TYPE="Raw",
+                DO_CHUNK=True,
+                CHUNK_LENGTH=1,
+                RESIZE=SimpleNamespace(W=1, H=1),
+            )
+            file_list = {}
+            data_dirs = [
+                {"index": "bad", "path": "bad"},
+                {"index": "good", "path": "good"},
+            ]
+
+            with patch.object(
+                loader, "_preprocess_video_stream", side_effect=preprocess_video
+            ):
+                loader.preprocess_dataset_subprocess(
+                    data_dirs,
+                    preprocess_config,
+                    0,
+                    file_list,
+                )
+                loader.preprocess_dataset_subprocess(
+                    data_dirs,
+                    preprocess_config,
+                    1,
+                    file_list,
+                )
+
+            self.assertEqual(file_list, {0: [], 1: [good_output]})
+            self.assertEqual(
+                set(os.listdir(cache_dir)),
+                {"bad_metadata.npy", "other_input0.npy", "good_input0.npy"},
+            )
+
     def test_inference_without_evaluation_skips_ground_truth_and_pseudo_labels(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             subject_dir = os.path.join(temp_dir, "subject")
