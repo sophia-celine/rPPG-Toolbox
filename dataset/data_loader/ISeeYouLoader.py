@@ -857,6 +857,7 @@ class ISeeYouLoader(BaseLoader):
 
         frames = []
         frame_index = 0
+        previous_resized_mask = None
         try:
             while True:
                 success, frame_bgr = capture.read()
@@ -909,29 +910,37 @@ class ISeeYouLoader(BaseLoader):
                         f"(face_detected={detected}, source_frame={source_frame})."
                     )
 
-                if not np.any(valid_mask):
-                    raise _NoUnblurredFacePixelsError(
-                        f"No unblurred face pixels remain in frame {frame_index} "
-                        f"of {video_path}."
-                    )
-
                 x_start, y_start, x_end, y_end = crop_box
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 cropped_rgb = frame_rgb[y_start:y_end, x_start:x_end]
-                cropped_mask = valid_mask[y_start:y_end, x_start:x_end]
-                resized_rgb, resized_mask = self._resize_valid_crop(
-                    cropped_rgb, cropped_mask, width, height
-                )
-                if not np.any(resized_mask):
-                    crop_height, crop_width = cropped_mask.shape
-                    raise ValueError(
-                        f"Resizing removed all valid face pixels in frame {frame_index} "
-                        f"of {video_path}: {np.count_nonzero(cropped_mask)} valid pixels "
-                        f"within a {crop_width}x{crop_height} crop "
-                        f"(face={np.count_nonzero(face_mask)} pixels, "
-                        f"blurred_face={np.count_nonzero((face_mask > 0) & (blur_mask > 0))}, "
-                        f"output={width}x{height})."
+                if not np.any(valid_mask):
+                    if previous_resized_mask is None:
+                        raise _NoUnblurredFacePixelsError(
+                            f"No unblurred face pixels remain in frame {frame_index} "
+                            f"of {video_path}."
+                        )
+                    resized_rgb = cv2.resize(
+                        cropped_rgb,
+                        (width, height),
+                        interpolation=cv2.INTER_AREA,
+                    ).astype(np.float32)
+                    resized_mask = previous_resized_mask.copy()
+                else:
+                    cropped_mask = valid_mask[y_start:y_end, x_start:x_end]
+                    resized_rgb, resized_mask = self._resize_valid_crop(
+                        cropped_rgb, cropped_mask, width, height
                     )
+                    if not np.any(resized_mask):
+                        crop_height, crop_width = cropped_mask.shape
+                        raise ValueError(
+                            f"Resizing removed all valid face pixels in frame {frame_index} "
+                            f"of {video_path}: {np.count_nonzero(cropped_mask)} valid pixels "
+                            f"within a {crop_width}x{crop_height} crop "
+                            f"(face={np.count_nonzero(face_mask)} pixels, "
+                            f"blurred_face={np.count_nonzero((face_mask > 0) & (blur_mask > 0))}, "
+                            f"output={width}x{height})."
+                        )
+                previous_resized_mask = resized_mask.copy()
                 yield np.concatenate((
                     resized_rgb,
                     (resized_mask > 0).astype(np.float32)[..., np.newaxis],

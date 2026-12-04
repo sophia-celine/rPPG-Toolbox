@@ -308,6 +308,51 @@ class ISeeYouMaskTests(unittest.TestCase):
 
             show_mask_diagnostic.assert_called_once()
 
+    def test_invalid_second_frame_reuses_previous_resized_mask(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            video_path = os.path.join(temp_dir, "sample.avi")
+            h5_path = os.path.join(temp_dir, "sample_landmarks.h5")
+            self._create_annotations(h5_path)
+
+            loader = ISeeYouLoader.__new__(ISeeYouLoader)
+            loader.config_data = SimpleNamespace(FS=30)
+            crop_config = SimpleNamespace(
+                REGION=SimpleNamespace(EXCLUDE_EYES=True, EXCLUDE_MOUTH=True),
+                USE_LARGE_FACE_BOX=False,
+                LARGE_BOX_COEF=1.5,
+                DEBUG_H5=False,
+            )
+            preprocess_config = SimpleNamespace(
+                CROP_FACE=crop_config,
+                RESIZE=SimpleNamespace(W=32, H=32),
+            )
+            frames_bgr = [
+                np.full((self.height, self.width, 3), 100, dtype=np.uint8),
+                np.full((self.height, self.width, 3), 200, dtype=np.uint8),
+            ]
+            blur_masks = [
+                np.zeros((self.height, self.width), dtype=np.uint8),
+                np.ones((self.height, self.width), dtype=np.uint8),
+            ]
+
+            with patch(
+                "dataset.data_loader.ISeeYouLoader.cv2.VideoCapture",
+                return_value=FakeVideoCapture(frames_bgr),
+            ), patch.object(
+                loader, "_build_blur_mask", side_effect=blur_masks
+            ), patch.object(
+                ISeeYouLoader, "_show_mask_diagnostic"
+            ) as show_mask_diagnostic:
+                frames = list(loader._iter_video_frames(
+                    video_path, h5_path, preprocess_config
+                ))
+
+            self.assertEqual(len(frames), 2)
+            first_mask = frames[0][..., 3]
+            second_mask = frames[1][..., 3]
+            np.testing.assert_array_equal(second_mask, first_mask)
+            show_mask_diagnostic.assert_called_once()
+
     def test_face_blur_works_without_optional_manual_region_datasets(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             video_path = os.path.join(temp_dir, "sample.avi")
