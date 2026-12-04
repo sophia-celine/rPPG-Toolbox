@@ -245,12 +245,12 @@ class ISeeYouLoader(BaseLoader):
             frames = np.lib.format.open_memmap(
                 temporary_path,
                 mode="w+",
-                dtype=np.float32,
+                dtype=np.uint8,
                 shape=(frame_count, height, width, 4),
             )
             written = 0
             for frame in frame_iterator:
-                frames[written] = frame
+                frames[written] = self._encode_frame_uint8(frame)
                 written += 1
             if written != frame_count:
                 raise ValueError(
@@ -276,12 +276,12 @@ class ISeeYouLoader(BaseLoader):
         chunk_length = config_preprocess.CHUNK_LENGTH
         height = config_preprocess.RESIZE.H
         width = config_preprocess.RESIZE.W
-        frame_buffer = np.empty((chunk_length, height, width, 4), dtype=np.float32)
+        frame_buffer = np.empty((chunk_length, height, width, 4), dtype=np.uint8)
         input_paths = []
         written = 0
         chunk_index = 0
         for frame in frame_iterator:
-            frame_buffer[written] = frame
+            frame_buffer[written] = self._encode_frame_uint8(frame)
             written += 1
             if written == chunk_length:
                 input_path = os.path.join(
@@ -307,6 +307,13 @@ class ISeeYouLoader(BaseLoader):
                 f"received {processed_count}."
             )
         return input_paths
+
+    @staticmethod
+    def _encode_frame_uint8(frame):
+        encoded = np.empty(frame.shape, dtype=np.uint8)
+        encoded[..., :3] = np.rint(np.clip(frame[..., :3], 0, 255)).astype(np.uint8)
+        encoded[..., 3] = (frame[..., 3] > 0).astype(np.uint8)
+        return encoded
 
     def _temporary_npy_path(self):
         with tempfile.NamedTemporaryFile(
