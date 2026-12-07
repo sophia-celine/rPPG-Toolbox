@@ -4,6 +4,8 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import ScalarFormatter, MaxNLocator
 import os
 import pickle
+import numpy as np
+import torch
 
 
 class BaseTrainer:
@@ -52,6 +54,44 @@ class BaseTrainer:
             pickle.dump(data, handle, protocol=pickle.HIGHEST_PROTOCOL)
 
         print('Saving outputs to:', output_path)
+
+    def save_predicted_bvp_signals(self, predictions, config):
+        """Save reconstructed prediction signals, one text file per video/trial."""
+        results_path = ''
+        if hasattr(config.TEST, 'RESULTS_PATH'):
+            results_path = config.TEST.RESULTS_PATH
+        if not results_path and hasattr(config.TEST.DATA, 'RESULTS_PATH'):
+            results_path = config.TEST.DATA.RESULTS_PATH
+        if not results_path:
+            return
+
+        model_name = getattr(config.MODEL, 'NAME', 'Supervised')
+
+        def chunk_sort_key(chunk_id):
+            try:
+                return 0, int(chunk_id)
+            except (TypeError, ValueError):
+                return 1, str(chunk_id)
+
+        for trial_key, chunks in predictions.items():
+            ordered_chunks = sorted(chunks.items(), key=lambda item: chunk_sort_key(item[0]))
+            tensors = [chunk.detach().cpu() if isinstance(chunk, torch.Tensor) else torch.as_tensor(chunk) for _, chunk in ordered_chunks]
+            if not tensors:
+                continue
+            signal = torch.cat(
+                [tensor.reshape(-1) for tensor in tensors],
+                dim=0,
+            ).numpy().astype(np.float64)
+
+            trial_name = os.path.basename(str(trial_key))
+            video_folder = os.path.join(results_path, trial_name)
+            os.makedirs(video_folder, exist_ok=True)
+            output_path = os.path.join(
+                video_folder,
+                f"BVP_{model_name}_{trial_name}.txt",
+            )
+            np.savetxt(output_path, signal, fmt='%.7e')
+            print(f"Saved BVP for method '{model_name}' to {output_path}")
 
     def plot_losses_and_lrs(self, train_loss, valid_loss, lrs, config):
 

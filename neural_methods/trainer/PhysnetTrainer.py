@@ -193,6 +193,7 @@ class PhysnetTrainer(BaseTrainer):
         calculate_metrics(predictions, labels, self.config)
         if self.config.TEST.OUTPUT_SAVE_DIR: # saving test outputs 
             self.save_test_outputs(predictions, labels, self.config)
+        self.save_predicted_bvp_signals(predictions, self.config)
 
     def save_model(self, index):
         if not os.path.exists(self.model_dir):

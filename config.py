@@ -187,6 +187,7 @@ _C.VALID.DATA.PREPROCESS.IBVP.DATA_MODE = 'RGB'
 # -----------------------------------------------------------------------------\
 _C.TEST = CN()
 _C.TEST.OUTPUT_SAVE_DIR = ''
+_C.TEST.RESULTS_PATH = ''
 _C.TEST.METRICS = []
 _C.TEST.USE_LAST_EPOCH = True
 # Test.Data settings
@@ -211,6 +212,7 @@ _C.TEST.DATA.EXP_DATA_NAME = ''
 _C.TEST.DATA.CACHED_PATH = 'PreprocessedData'
 _C.TEST.DATA.FILE_LIST_PATH = os.path.join(_C.TEST.DATA.CACHED_PATH, 'DataFileLists')
 _C.TEST.DATA.DATASET = ''
+_C.TEST.DATA.RESULTS_PATH = ''
 _C.TEST.DATA.DO_PREPROCESS = False
 _C.TEST.DATA.DATA_FORMAT = 'NDCHW'
 _C.TEST.DATA.BEGIN = 0.0
