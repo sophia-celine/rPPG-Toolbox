@@ -267,6 +267,62 @@ class ISeeYouMaskTests(unittest.TestCase):
             self.assertEqual(blur_mask[3, 32], 0)
             self.assertEqual(loader._build_blur_mask(1, annotations)[6, 6], 0)
 
+    def test_rectangle_roi_uses_hdf5_landmarks_and_returns_rgb_frames(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            video_path = os.path.join(temp_dir, "sample.avi")
+            h5_path = os.path.join(temp_dir, "sample_landmarks.h5")
+            self._create_annotations(h5_path)
+
+            loader = ISeeYouLoader.__new__(ISeeYouLoader)
+            loader.config_data = SimpleNamespace(FS=30)
+            crop_config = SimpleNamespace(
+                REGION=SimpleNamespace(
+                    MODE="RECTANGLE",
+                    EXCLUDE_EYES=True,
+                    EXCLUDE_MOUTH=True,
+                ),
+                USE_LARGE_FACE_BOX=False,
+                LARGE_BOX_COEF=1.5,
+                DEBUG_H5=False,
+            )
+            preprocess_config = SimpleNamespace(
+                CROP_FACE=crop_config,
+                RESIZE=SimpleNamespace(W=32, H=32),
+                DATA_TYPE=["Raw"],
+                LABEL_TYPE="Raw",
+                DO_CHUNK=False,
+            )
+            annotations = loader._read_annotations(h5_path, video_path)
+            face_mask = np.zeros((self.height, self.width), dtype=np.uint8)
+            loader._draw_landmark_face_rectangle(
+                face_mask, annotations["landmarks"][0]
+            )
+            ys, xs = np.where(face_mask)
+            self.assertEqual((xs.min(), ys.min()), (12, 3))
+            self.assertEqual((xs.max(), ys.max()), (52, 45))
+
+            frames_bgr = [
+                np.full((self.height, self.width, 3), 100, dtype=np.uint8)
+                for _ in range(self.frame_count)
+            ]
+
+            with patch(
+                "dataset.data_loader.ISeeYouLoader.cv2.VideoCapture",
+                return_value=FakeVideoCapture(frames_bgr),
+            ), patch.object(
+                loader,
+                "_get_mediapipe_detector",
+                side_effect=AssertionError("Runtime face detection must not run."),
+            ):
+                frames = loader.read_video(video_path, h5_path, preprocess_config)
+
+            self.assertEqual(frames.shape, (self.frame_count, 32, 32, 3))
+            processed_frames, labels = loader.preprocess(
+                frames, None, preprocess_config
+            )
+            self.assertEqual(processed_frames.shape, (1, self.frame_count, 32, 32, 3))
+            self.assertIsNone(labels)
+
     def test_invalid_face_mask_still_shows_diagnostic_when_debug_is_disabled(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             video_path = os.path.join(temp_dir, "sample.avi")

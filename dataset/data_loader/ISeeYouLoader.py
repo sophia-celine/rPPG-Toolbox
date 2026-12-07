@@ -21,6 +21,12 @@ class _InvalidVideoAnnotationsError(ValueError):
 class ISeeYouLoader(BaseLoader):
     """Load ISeeYou videos and masks from their saved HDF5 annotations."""
 
+    _FACE_OVAL_LANDMARK_INDICES = np.asarray([
+        10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+        397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+        172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+    ], dtype=np.int32)
+
     def __init__(self, name, data_path, config_data, device=None, evaluation_enabled=True):
         self.dataset_name = name
         self.evaluation_enabled = evaluation_enabled
@@ -29,16 +35,12 @@ class ISeeYouLoader(BaseLoader):
 
         if not crop_config.DO_CROP_FACE:
             raise ValueError("ISeeYou always crops the face using its HDF5 landmarks.")
-        if crop_config.REGION.MODE.upper() != "POLYGON":
-            raise ValueError("ISeeYou requires CROP_FACE.REGION.MODE='POLYGON'.")
+        if crop_config.REGION.MODE.upper() not in ("POLYGON", "RECTANGLE"):
+            raise ValueError(
+                "ISeeYou supports CROP_FACE.REGION.MODE='POLYGON' or 'RECTANGLE'."
+            )
         if crop_config.REGION.SOURCE.upper() != "H5_LANDMARKS":
             raise ValueError("ISeeYou requires CROP_FACE.REGION.SOURCE='H5_LANDMARKS'.")
-        if not crop_config.DETECTION.DO_DYNAMIC_DETECTION or \
-                crop_config.DETECTION.DYNAMIC_DETECTION_FREQUENCY != 1:
-            raise ValueError(
-                "ISeeYou uses HDF5 landmarks for every frame; set dynamic detection "
-                "frequency to 1."
-            )
         if crop_config.DETECTION.USE_MEDIAN_FACE_BOX:
             raise ValueError(
                 "ISeeYou builds a separate HDF5 face crop for every frame; "
@@ -274,6 +276,7 @@ class ISeeYouLoader(BaseLoader):
     ):
         height = config_preprocess.RESIZE.H
         width = config_preprocess.RESIZE.W
+        channel_count = self._output_channel_count(config_preprocess)
         output_path = os.path.join(self.cached_path, f"{filename}_input0.npy")
         temporary_path = self._temporary_npy_path()
         try:
@@ -281,7 +284,7 @@ class ISeeYouLoader(BaseLoader):
                 temporary_path,
                 mode="w+",
                 dtype=np.uint8,
-                shape=(frame_count, height, width, 4),
+                shape=(frame_count, height, width, channel_count),
             )
             written = 0
             for frame in frame_iterator:
@@ -311,7 +314,10 @@ class ISeeYouLoader(BaseLoader):
         chunk_length = config_preprocess.CHUNK_LENGTH
         height = config_preprocess.RESIZE.H
         width = config_preprocess.RESIZE.W
-        frame_buffer = np.empty((chunk_length, height, width, 4), dtype=np.uint8)
+        channel_count = self._output_channel_count(config_preprocess)
+        frame_buffer = np.empty(
+            (chunk_length, height, width, channel_count), dtype=np.uint8
+        )
         input_paths = []
         written = 0
         chunk_index = 0
@@ -347,7 +353,8 @@ class ISeeYouLoader(BaseLoader):
     def _encode_frame_uint8(frame):
         encoded = np.empty(frame.shape, dtype=np.uint8)
         encoded[..., :3] = np.rint(np.clip(frame[..., :3], 0, 255)).astype(np.uint8)
-        encoded[..., 3] = (frame[..., 3] > 0).astype(np.uint8)
+        if frame.shape[-1] == 4:
+            encoded[..., 3] = (frame[..., 3] > 0).astype(np.uint8)
         return encoded
 
     def _temporary_npy_path(self):
@@ -680,6 +687,31 @@ class ISeeYouLoader(BaseLoader):
             y_end = min(frame_height, int(np.ceil(center_y + box_height / 2)))
         return x_start, y_start, x_end, y_end
 
+    @classmethod
+    def _draw_landmark_face_rectangle(cls, mask, normalized_landmarks):
+        frame_height, frame_width = mask.shape
+        landmarks = np.asarray(normalized_landmarks)
+        if landmarks.ndim != 2 or landmarks.shape[0] <= \
+                int(cls._FACE_OVAL_LANDMARK_INDICES.max()) or landmarks.shape[1] < 2:
+            raise ValueError(
+                "Not enough MediaPipe landmarks to construct a face rectangle."
+            )
+
+        face_points = landmarks[cls._FACE_OVAL_LANDMARK_INDICES, :2]
+        points = np.column_stack((
+            np.clip(face_points[:, 0] * frame_width, 0, frame_width - 1),
+            np.clip(face_points[:, 1] * frame_height, 0, frame_height - 1),
+        )).astype(np.int32)
+        x_start, y_start = points.min(axis=0)
+        x_end, y_end = points.max(axis=0)
+        cv2.rectangle(
+            mask,
+            (int(x_start), int(y_start)),
+            (int(x_end), int(y_end)),
+            color=1,
+            thickness=-1,
+        )
+
     @staticmethod
     def _mask_diagnostic_panel(frame_bgr, mask, color, title, scale):
         overlay = frame_bgr.copy()
@@ -814,7 +846,7 @@ class ISeeYouLoader(BaseLoader):
                 annotations["frame_count"],
                 config_preprocess.RESIZE.H,
                 config_preprocess.RESIZE.W,
-                4,
+                self._output_channel_count(config_preprocess),
             ),
             dtype=np.float32,
         )
@@ -823,6 +855,11 @@ class ISeeYouLoader(BaseLoader):
         )):
             frames[frame_index] = frame
         return frames
+
+    @staticmethod
+    def _output_channel_count(config_preprocess):
+        mode = getattr(config_preprocess.CROP_FACE.REGION, "MODE", "POLYGON")
+        return 4 if mode.upper() == "POLYGON" else 3
 
     @staticmethod
     def _resize_valid_crop(cropped_rgb, cropped_mask, width, height):
@@ -853,6 +890,7 @@ class ISeeYouLoader(BaseLoader):
             annotations = self._read_annotations(h5_path, video_path)
         crop_config = config_preprocess.CROP_FACE
         region_config = crop_config.REGION
+        region_mode = getattr(region_config, "MODE", "POLYGON").upper()
         width = config_preprocess.RESIZE.W
         height = config_preprocess.RESIZE.H
         capture = cv2.VideoCapture(video_path)
@@ -881,11 +919,16 @@ class ISeeYouLoader(BaseLoader):
                     )
 
                 face_mask = np.zeros((frame_height, frame_width), dtype=np.uint8)
-                BaseLoader._draw_mediapipe_face_mask(
-                    face_mask,
-                    annotations["landmarks"][frame_index],
-                    region_config,
-                )
+                if region_mode == "POLYGON":
+                    BaseLoader._draw_mediapipe_face_mask(
+                        face_mask,
+                        annotations["landmarks"][frame_index],
+                        region_config,
+                    )
+                else:
+                    self._draw_landmark_face_rectangle(
+                        face_mask, annotations["landmarks"][frame_index]
+                    )
                 blur_mask = self._build_blur_mask(frame_index, annotations)
                 valid_mask = (face_mask > 0) & (blur_mask == 0)
                 if (
@@ -915,6 +958,11 @@ class ISeeYouLoader(BaseLoader):
                     )
 
                 x_start, y_start, x_end, y_end = crop_box
+                if region_mode == "RECTANGLE":
+                    valid_mask = np.zeros_like(face_mask, dtype=bool)
+                    valid_mask[y_start:y_end, x_start:x_end] = True
+                    valid_mask &= blur_mask == 0
+
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 cropped_rgb = frame_rgb[y_start:y_end, x_start:x_end]
                 if not np.any(valid_mask):
@@ -945,10 +993,13 @@ class ISeeYouLoader(BaseLoader):
                             f"output={width}x{height})."
                         )
                 previous_resized_mask = resized_mask.copy()
-                yield np.concatenate((
-                    resized_rgb,
-                    (resized_mask > 0).astype(np.float32)[..., np.newaxis],
-                ), axis=-1)
+                if region_mode == "POLYGON":
+                    yield np.concatenate((
+                        resized_rgb,
+                        (resized_mask > 0).astype(np.float32)[..., np.newaxis],
+                    ), axis=-1)
+                else:
+                    yield resized_rgb
                 frame_index += 1
         finally:
             capture.release()
@@ -961,13 +1012,14 @@ class ISeeYouLoader(BaseLoader):
 
     def preprocess(self, frames, bvps, config_preprocess):
         """Normalize and chunk already-cropped RGB frames and their validity masks."""
-        if frames.ndim != 4 or frames.shape[-1] != 4:
+        if frames.ndim != 4 or frames.shape[-1] not in (3, 4):
             raise ValueError(
-                "ISeeYou preprocessing expects cropped RGB frames plus one validity mask."
+                "ISeeYou preprocessing expects cropped RGB frames with an optional "
+                "validity mask."
             )
 
         signal_frames = frames[..., :3]
-        region_mask = frames[..., 3:4]
+        region_mask = frames[..., 3:4] if frames.shape[-1] == 4 else None
         data = []
         for data_type in config_preprocess.DATA_TYPE:
             frame_copy = signal_frames.copy()
@@ -980,7 +1032,8 @@ class ISeeYouLoader(BaseLoader):
             else:
                 raise ValueError(f"Unsupported data type: {data_type}")
         data = np.concatenate(data, axis=-1)
-        data = np.concatenate((data, region_mask), axis=-1)
+        if region_mask is not None:
+            data = np.concatenate((data, region_mask), axis=-1)
 
         if bvps is not None:
             if config_preprocess.LABEL_TYPE == "Raw":
