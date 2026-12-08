@@ -931,9 +931,8 @@ class ISeeYouLoader(BaseLoader):
                     )
                 blur_mask = self._build_blur_mask(frame_index, annotations)
                 valid_mask = (face_mask > 0) & (blur_mask == 0)
-                if (
-                    (frame_index == 0 and getattr(crop_config, "DEBUG_H5", False))
-                    or not np.any(valid_mask)
+                if getattr(crop_config, "DEBUG_H5", False) and (
+                    frame_index == 0 or not np.any(valid_mask)
                 ):
                     self._show_mask_diagnostic(
                         frame_bgr,

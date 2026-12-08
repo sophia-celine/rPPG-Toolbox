@@ -41,8 +41,8 @@ UNSUPERVISED:
           DYNAMIC_DETECTION_FREQUENCY: 1  # A landmark/mask row is used for every frame.
           USE_MEDIAN_FACE_BOX: False
       RESIZE:
-        H: 269 #1076
-        W: 264 #1056
+        H: 68 #269 #1076
+        W: 66 #264 #1056
 
 INFERENCE:
   EVAL: False
