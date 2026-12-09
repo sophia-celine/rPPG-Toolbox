@@ -330,6 +330,7 @@ if __name__ == "__main__":
             unsupervised_loader = data_loader.ICULoader.ICULoader
         elif config.UNSUPERVISED.DATA.DATASET == "test":
             unsupervised_loader = data_loader.testLoader.testLoader
+            unsupervised_loader_kwargs["evaluation_enabled"] = config.INFERENCE.EVAL
         elif config.UNSUPERVISED.DATA.DATASET == "ISeeYou":
             unsupervised_loader = data_loader.ISeeYouLoader.ISeeYouLoader
             unsupervised_loader_kwargs["evaluation_enabled"] = config.INFERENCE.EVAL

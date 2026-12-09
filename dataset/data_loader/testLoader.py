@@ -13,7 +13,14 @@ from tqdm import tqdm
 class testLoader(BaseLoader):
     """The data loader for the test dataset."""
 
-    def __init__(self, name, data_path, config_data, device=None):
+    def __init__(
+        self,
+        name,
+        data_path,
+        config_data,
+        device=None,
+        evaluation_enabled=True,
+    ):
         """Initializes an test dataloader.
             Args:
                 data_path(str): path of a folder which stores raw video and bvp data.
@@ -34,6 +41,21 @@ class testLoader(BaseLoader):
                 name(string): name of the dataloader.
                 config_data(CfgNode): data settings(ref:config.py).
         """
+        self.evaluation_enabled = evaluation_enabled
+        if os.path.isdir(data_path):
+            missing_labels = []
+            for data_dir in self.get_raw_data(data_path):
+                ground_truth_path = os.path.join(
+                    data_dir["path"], "ground_truth.txt"
+                )
+                if self.evaluation_enabled and not os.path.isfile(ground_truth_path):
+                    missing_labels.append(ground_truth_path)
+            if missing_labels:
+                raise FileNotFoundError(
+                    "INFERENCE.EVAL=True requires a real ground_truth.txt for every "
+                    f"test recording. Missing: {', '.join(missing_labels)}"
+                )
+
         super().__init__(name, data_path, config_data, device)
         raw_data_dirs = getattr(self, "raw_data_dirs", None)
         if raw_data_dirs is None and os.path.isdir(data_path):
@@ -86,8 +108,12 @@ class testLoader(BaseLoader):
         return data_dirs_new
 
     def __getitem__(self, index):
-        data, label, filename, chunk_id = super().__getitem__(index)
+        data, label, filename, chunk_id = super().__getitem__(
+            index, include_label=self.evaluation_enabled
+        )
         source_video_path = self.source_video_paths.get(filename, "")
+        if not self.evaluation_enabled:
+            return data, filename, chunk_id, source_video_path
         return data, label, filename, chunk_id, source_video_path
 
     def preprocess_dataset_subprocess(self, data_dirs, config_preprocess, i, file_list_dict):
@@ -129,17 +155,22 @@ class testLoader(BaseLoader):
             else:
                 raise ValueError(f'Unsupported DATA_AUG specified for {self.dataset_name} dataset! Received {config_preprocess.DATA_AUG}.')
 
-            # Read Labels
-            if config_preprocess.USE_PSUEDO_PPG_LABEL or not os.path.exists(os.path.join(data_dirs[i]['path'],"ground_truth.txt")):
-                print('Generating pseudo labels for', data_dirs[i]['path'])
-                bvps = self.generate_pos_psuedo_labels(frames, fs=self.config_data.FS)
-            else:
-                bvps = self.read_wave(
-                    os.path.join(data_dirs[i]['path'],"ground_truth.txt"))
-            
-            # Common fix: ensure label length matches frame count before chunking
-            if len(bvps) != frames.shape[0]:
-                bvps = BaseLoader.resample_ppg(bvps, frames.shape[0])
+            # Read Labels only when evaluation is enabled.
+            bvps = None
+            if self.evaluation_enabled:
+                ground_truth_path = os.path.join(
+                    data_dirs[i]['path'], "ground_truth.txt"
+                )
+                if not os.path.isfile(ground_truth_path):
+                    raise FileNotFoundError(
+                        "INFERENCE.EVAL=True requires a real ground_truth.txt "
+                        f"for {data_dirs[i]['path']}."
+                    )
+                bvps = self.read_wave(ground_truth_path)
+
+                # Common fix: ensure label length matches frame count before chunking
+                if len(bvps) != frames.shape[0]:
+                    bvps = BaseLoader.resample_ppg(bvps, frames.shape[0])
                 
             frames, bvps_clips = self.preprocess(frames, bvps, config_preprocess)
             input_name_list, label_name_list = self.save_multi_process(frames, bvps_clips, saved_filename)

@@ -5,17 +5,17 @@ UNSUPERVISED:
   METHOD: ["POS", "CHROM", "ICA", "GREEN", "LGI", "PBV", "OMIT"]
   METRICS: ["MAE", "RMSE", "MAPE", "Pearson", "SNR", "BA"]
   DATA:
-    FS: 50  # Must match the FPS stored in each HDF5 file.
+    FS: 25  # Must match the FPS stored in each HDF5 file.
     DATASET: "ISeeYou"
     DO_PREPROCESS: True
     DATA_FORMAT: "NDHWC"
-    DATA_PATH: "/mnt/a/dataset/data"  # Update to the extracted AVI/HDF5 directory.
+    DATA_PATH: "/mnt/a/dataset/25fps"  # Update to the extracted AVI/HDF5 directory.
     CACHED_PATH: "/mnt/a/dataset/preprocessed"  # Update to the desired preprocessed dataset save path.
     RESULTS_PATH: "/mnt/a/dataset/results" 
     # DATA_PATH: "/home/soph/ssd/dataset/data"  # Update to the extracted AVI/HDF5 directory.
     # CACHED_PATH: "/home/soph/ssd/dataset/preprocessed"  # Update to the desired preprocessed dataset save path.
     # RESULTS_PATH: "/home/soph/ssd/dataset/results"  # BVP output root; one subfolder per video.
-    EXP_DATA_NAME: "ISeeYou_H5FaceMask"
+    EXP_DATA_NAME: "ISeeYou_H5FaceMask_25fps"
     BEGIN: 0.0
     END: 1.0
     PREPROCESS:
