@@ -11,11 +11,11 @@ UNSUPERVISED:
     DO_PREPROCESS: True               # if first time, should be true
     DATA_FORMAT: NDHWC
     # DATA_PATH: "/home/sophia/rPPG-Toolbox/data/test/RawData"   # need to be updated
-    # DATA_PATH: "/mnt/a/dataset_raw/batch9"         
-    DATA_PATH: "/home/soph/ssd/dataset_raw/data"         
+    DATA_PATH: "/mnt/a/dataset_raw/data"         
+    # DATA_PATH: "/home/soph/ssd/dataset_raw/data"         
     # CACHED_PATH: "/home/sophia/rPPG-Toolbox/data/test/preprocessed"    # Processed dataset save path, need to be updated
-    # CACHED_PATH: "/home/soph/rppg/rPPG-Toolbox/data/icu/preprocessed"
-    CACHED_PATH: "/home/soph/ssd/dataset_raw/preprocessed"
+    # CACHED_PATH: "/home/soph/ssd/dataset_raw/preprocessed"
+    CACHED_PATH: "/mnt/a/dataset_raw/preprocessed"
     RESULTS_PATH: "/mnt/a/dataset_raw/results"
     EXP_DATA_NAME: "dataset_raw_Y5F"
     BEGIN: 0.0

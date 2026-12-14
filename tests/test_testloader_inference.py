@@ -9,6 +9,27 @@ from dataset.data_loader.testLoader import testLoader
 
 
 class TestLoaderInferenceLabelTests(unittest.TestCase):
+    def test_multiple_avis_prefers_video_starting_with_l(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            avi_files = [
+                os.path.join(temp_dir, "R_video.avi"),
+                os.path.join(temp_dir, "L_video.avi"),
+            ]
+
+            selected = testLoader._select_avi_video(temp_dir, avi_files)
+
+            self.assertEqual(selected, os.path.join(temp_dir, "L_video.avi"))
+
+    def test_multiple_avis_without_l_still_raise_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            avi_files = [
+                os.path.join(temp_dir, "R_video.avi"),
+                os.path.join(temp_dir, "C_video.avi"),
+            ]
+
+            with self.assertRaisesRegex(ValueError, "Multiple AVI videos"):
+                testLoader._select_avi_video(temp_dir, avi_files)
+
     def test_inference_without_evaluation_skips_ground_truth_and_pseudo_labels(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             subject_dir = os.path.join(temp_dir, "subject")

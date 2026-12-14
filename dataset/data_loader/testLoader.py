@@ -70,8 +70,38 @@ class testLoader(BaseLoader):
                 if file_name.lower().endswith(".avi")
                 and os.path.isfile(os.path.join(data_dir["path"], file_name))
             ]
-            if len(avi_files) == 1:
-                self.source_video_paths[data_dir["index"]] = avi_files[0]
+            try:
+                self.source_video_paths[data_dir["index"]] = self._select_avi_video(
+                    data_dir["path"], avi_files
+                )
+            except ValueError:
+                continue
+
+    @staticmethod
+    def _select_avi_video(directory, avi_files):
+        if not avi_files:
+            raise ValueError(f"No AVI video found in directory: {directory}")
+
+        avi_files = sorted(avi_files)
+        if len(avi_files) == 1:
+            return avi_files[0]
+
+        l_videos = [
+            video_path
+            for video_path in avi_files
+            if os.path.basename(video_path).startswith("L")
+        ]
+        if len(l_videos) == 1:
+            return l_videos[0]
+        if len(l_videos) > 1:
+            raise ValueError(
+                f"Multiple AVI videos starting with 'L' found in directory: {directory}\n"
+                f"Matching videos: {l_videos}"
+            )
+        raise ValueError(
+            f"Multiple AVI videos found in directory: {directory}\n"
+            f"Videos found: {avi_files}"
+        )
 
     def get_raw_data(self, data_path, suffix=None):
         """Returns data directories under the path (For ICU dataset)."""
@@ -134,14 +164,9 @@ class testLoader(BaseLoader):
                 raise ValueError(
                     f"No AVI video found in directory: {data_dirs[i]['path']}"
                 )
-
-            if len(avi_files) > 1:
-                raise ValueError(
-                    f"Multiple AVI videos found in directory: {data_dirs[i]['path']}\n"
-                    f"Videos found: {avi_files}"
-                )
-
-            video_path = avi_files[0]
+            video_path = self._select_avi_video(
+                data_dirs[i]['path'], avi_files
+            )
 
             # Read Frames
             if 'None' in config_preprocess.DATA_AUG:
