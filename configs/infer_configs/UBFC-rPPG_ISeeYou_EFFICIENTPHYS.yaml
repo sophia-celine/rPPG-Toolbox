@@ -6,12 +6,12 @@ TEST:
   DATA:
     FS: 50  # Must match the FPS recorded in each ISeeYou HDF5 file.
     DATASET: ISeeYou
-    DO_PREPROCESS: True  # Set False after the cache is generated.
+    DO_PREPROCESS: False  # Set False after the cache is generated.
     DATA_FORMAT: NDCHW
     DATA_PATH: "/home/soph/ssd/dataset/data"  # ground_truth.txt is only required when INFERENCE.EVAL is True.
     CACHED_PATH: "/home/soph/ssd/dataset/preprocessed"
     EXP_DATA_NAME: "ISeeYou_H5_RECTANGLE_Standardized_72x72_180"
-    RESULTS_PATH: "/home/soph/ssd/dataset/results_UBFC-rPPG_ISeeYou_EFFICIENTPHYS"
+    RESULTS_PATH: "/home/soph/ssd/dataset/results_rectangle"
     BEGIN: 0.0
     END: 1.0
     PREPROCESS:
