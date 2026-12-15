@@ -145,6 +145,7 @@ class PhysnetTrainer(BaseTrainer):
         print("===Testing===")
         predictions = dict()
         labels = dict()
+        evaluation_enabled = self.config.INFERENCE.EVAL
 
         if self.config.TOOLBOX_MODE == "only_test":
             if not os.path.exists(self.config.INFERENCE.MODEL_PATH):
@@ -172,26 +173,32 @@ class PhysnetTrainer(BaseTrainer):
         with torch.no_grad():
             for _, test_batch in enumerate(tqdm(data_loader["test"], ncols=80)):
                 batch_size = test_batch[0].shape[0]
-                data, label = test_batch[0].to(
-                    self.config.DEVICE), test_batch[1].to(self.config.DEVICE)
+                data, label, subject_names, chunk_ids = self.unpack_test_batch(
+                    test_batch, include_label=evaluation_enabled
+                )
+                data = data.to(self.config.DEVICE)
+                if label is not None:
+                    label = label.to(self.config.DEVICE)
                 pred_ppg_test, _, _, _ = self.model(data)
 
-                if self.config.TEST.OUTPUT_SAVE_DIR:
+                if evaluation_enabled and self.config.TEST.OUTPUT_SAVE_DIR:
                     label = label.cpu()
                     pred_ppg_test = pred_ppg_test.cpu()
 
                 for idx in range(batch_size):
-                    subj_index = test_batch[2][idx]
-                    sort_index = int(test_batch[3][idx])
+                    subj_index = subject_names[idx]
+                    sort_index = int(chunk_ids[idx])
                     if subj_index not in predictions.keys():
                         predictions[subj_index] = dict()
                         labels[subj_index] = dict()
                     predictions[subj_index][sort_index] = pred_ppg_test[idx]
-                    labels[subj_index][sort_index] = label[idx]
+                    if label is not None:
+                        labels[subj_index][sort_index] = label[idx]
 
         print('')
-        calculate_metrics(predictions, labels, self.config)
-        if self.config.TEST.OUTPUT_SAVE_DIR: # saving test outputs 
+        if evaluation_enabled:
+            calculate_metrics(predictions, labels, self.config)
+        if evaluation_enabled and self.config.TEST.OUTPUT_SAVE_DIR:
             self.save_test_outputs(predictions, labels, self.config)
         self.save_predicted_bvp_signals(predictions, self.config)
 

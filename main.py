@@ -279,6 +279,8 @@ if __name__ == "__main__":
             test_loader = data_loader.LADHLoader.LADHLoader
         elif config.TEST.DATA.DATASET == "SUMS":
             test_loader = data_loader.SUMSLoader.SUMSLoader
+        elif config.TEST.DATA.DATASET == "ISeeYou":
+            test_loader = data_loader.ISeeYouLoader.ISeeYouLoader
         elif config.TEST.DATA.DATASET == "test":
             test_loader = data_loader.testLoader.testLoader
         # elif config.TEST.DATA.DATASET == "ICU":
@@ -293,14 +295,21 @@ if __name__ == "__main__":
         # Create and initialize the test dataloader given the correct toolbox mode,
         # a supported dataset name, and a valid dataset path
         if config.TEST.DATA.DATASET and config.TEST.DATA.DATA_PATH:
+            test_loader_kwargs = {}
+            if config.TEST.DATA.DATASET == "ISeeYou":
+                test_loader_kwargs = {
+                    "evaluation_enabled": config.INFERENCE.EVAL,
+                    "supervised_test": True,
+                }
             test_data = test_loader(
                 name="test",
                 data_path=config.TEST.DATA.DATA_PATH,
                 config_data=config.TEST.DATA,
-                device=config.DEVICE)
+                device=config.DEVICE,
+                **test_loader_kwargs)
             data_loader_dict["test"] = DataLoader(
                 dataset=test_data,
-                num_workers=16,
+                num_workers=0 if config.TEST.DATA.DATASET == "ISeeYou" else 16,
                 batch_size=config.INFERENCE.BATCH_SIZE,
                 shuffle=False,
                 worker_init_fn=seed_worker,

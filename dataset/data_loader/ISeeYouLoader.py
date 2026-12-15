@@ -27,9 +27,18 @@ class ISeeYouLoader(BaseLoader):
         172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
     ], dtype=np.int32)
 
-    def __init__(self, name, data_path, config_data, device=None, evaluation_enabled=True):
+    def __init__(
+        self,
+        name,
+        data_path,
+        config_data,
+        device=None,
+        evaluation_enabled=True,
+        supervised_test=False,
+    ):
         self.dataset_name = name
         self.evaluation_enabled = evaluation_enabled
+        self.supervised_test = supervised_test
         preprocess_config = config_data.PREPROCESS
         crop_config = preprocess_config.CROP_FACE
 
@@ -142,6 +151,11 @@ class ISeeYouLoader(BaseLoader):
         data, label, filename, chunk_id = super().__getitem__(
             index, include_label=self.evaluation_enabled
         )
+        if getattr(self, "supervised_test", False):
+            if self.evaluation_enabled:
+                return data, label, filename, chunk_id
+            return data, filename, chunk_id
+
         source_video_path = self.source_video_paths.get(filename, "")
         if not self.evaluation_enabled:
             return data, filename, chunk_id, source_video_path
@@ -600,7 +614,7 @@ class ISeeYouLoader(BaseLoader):
         if not np.isclose(fps, self.config_data.FS, rtol=0.01, atol=0.1):
             raise _InvalidVideoAnnotationsError(
                 f"HDF5 FPS {fps} for {h5_path} does not match configured "
-                f"UNSUPERVISED.DATA.FS={self.config_data.FS}."
+                f"FS={self.config_data.FS}."
             )
 
         return {
@@ -838,6 +852,53 @@ class ISeeYouLoader(BaseLoader):
             f"Saved it to {image_path}."
         )
 
+    @staticmethod
+    def _show_face_rectangle_diagnostic(frame_bgr, face_mask, video_path):
+        ys, xs = np.where(face_mask > 0)
+        if len(xs) == 0:
+            raise ValueError(f"No face rectangle to display for {video_path}.")
+
+        diagnostic = frame_bgr.copy()
+        cv2.rectangle(
+            diagnostic,
+            (int(xs.min()), int(ys.min())),
+            (int(xs.max()), int(ys.max())),
+            color=(0, 255, 0),
+            thickness=2,
+        )
+        window_name = f"ISeeYou face rectangle: {os.path.basename(video_path)}"
+        has_display = (
+            os.name == "nt"
+            or sys.platform == "darwin"
+            or os.environ.get("DISPLAY")
+            or os.environ.get("WAYLAND_DISPLAY")
+        )
+        if has_display:
+            try:
+                cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+                cv2.imshow(window_name, diagnostic)
+                print(
+                    f"Inspecting the face rectangle in {video_path}. "
+                    "Press any key in the image window to continue."
+                )
+                cv2.waitKey(0)
+                cv2.destroyWindow(window_name)
+                return
+            except cv2.error:
+                cv2.destroyAllWindows()
+
+        file_descriptor, image_path = tempfile.mkstemp(
+            prefix="iseeyou-face-rectangle-", suffix=".png"
+        )
+        os.close(file_descriptor)
+        if not cv2.imwrite(image_path, diagnostic):
+            os.remove(image_path)
+            raise OSError(f"Could not save face rectangle diagnostic image: {image_path}")
+        print(
+            f"Could not display the face rectangle preview window. "
+            f"Saved it to {image_path}."
+        )
+
     def read_video(self, video_path, h5_path, config_preprocess):
         """Return all cropped frames, preserving the legacy array-based interface."""
         annotations = self._read_annotations(h5_path, video_path)
@@ -931,17 +992,20 @@ class ISeeYouLoader(BaseLoader):
                     )
                 blur_mask = self._build_blur_mask(frame_index, annotations)
                 valid_mask = (face_mask > 0) & (blur_mask == 0)
-                if getattr(crop_config, "DEBUG_H5", False) and (
-                    frame_index == 0 or not np.any(valid_mask)
-                ):
-                    self._show_mask_diagnostic(
-                        frame_bgr,
-                        face_mask,
-                        blur_mask,
-                        valid_mask,
-                        frame_index,
-                        video_path,
-                    )
+                if getattr(crop_config, "DEBUG_H5", False) and frame_index == 0:
+                    if frame_index == 0 and region_mode == "RECTANGLE":
+                        self._show_face_rectangle_diagnostic(
+                            frame_bgr, face_mask, video_path
+                        )
+                    else:
+                        self._show_mask_diagnostic(
+                            frame_bgr,
+                            face_mask,
+                            blur_mask,
+                            valid_mask,
+                            frame_index,
+                            video_path,
+                        )
 
                 crop_box = self._face_crop_box(
                     face_mask,

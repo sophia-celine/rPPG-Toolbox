@@ -100,7 +100,7 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
                 if data_dir["index"] == "bad":
                     raise _InvalidVideoAnnotationsError(
                         "HDF5 FPS 25.0 does not match configured "
-                        "UNSUPERVISED.DATA.FS=30."
+                        "FS=30."
                     )
                 with open(good_output, "wb"):
                     pass
@@ -163,6 +163,9 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
                 DATA_TYPE=["Raw"],
                 LABEL_TYPE="Raw",
                 DO_CHUNK=False,
+                CROP_FACE=SimpleNamespace(
+                    REGION=SimpleNamespace(MODE="POLYGON")
+                ),
                 RESIZE=SimpleNamespace(W=4, H=4),
             )
 
@@ -186,6 +189,9 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
             loader.cached_path = temp_dir
             config_preprocess = SimpleNamespace(
                 CHUNK_LENGTH=2,
+                CROP_FACE=SimpleNamespace(
+                    REGION=SimpleNamespace(MODE="POLYGON")
+                ),
                 RESIZE=SimpleNamespace(W=1, H=1),
             )
             frames = np.zeros((5, 1, 1, 4), dtype=np.float32)
@@ -240,6 +246,23 @@ class ISeeYouInferenceLabelTests(unittest.TestCase):
             self.assertEqual(len(item), 4)
             self.assertEqual(item[1:3], ("subject", "0"))
             self.assertEqual(item[3], "/videos/subject/video.avi")
+
+    def test_supervised_test_item_omits_label_and_video_path_when_evaluation_is_disabled(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            input_path = os.path.join(temp_dir, "subject_input0.npy")
+            np.save(input_path, np.zeros((2, 4, 4, 3), dtype=np.uint8))
+
+            loader = ISeeYouLoader.__new__(ISeeYouLoader)
+            loader.evaluation_enabled = False
+            loader.supervised_test = True
+            loader.source_video_paths = {"subject": "/videos/subject/video.avi"}
+            loader.inputs = [input_path]
+            loader.labels = [os.path.join(temp_dir, "missing_label.npy")]
+            loader.data_format = "NDHWC"
+
+            item = loader[0]
+
+            self.assertEqual(item[1:], ("subject", "0"))
 
     def test_evaluation_requires_ground_truth(self):
         with tempfile.TemporaryDirectory() as temp_dir:

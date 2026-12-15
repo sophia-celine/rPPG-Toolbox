@@ -28,6 +28,22 @@ class BaseTrainer:
     def test(self):
         pass
 
+    @staticmethod
+    def unpack_test_batch(test_batch, include_label=True):
+        if len(test_batch) == 3:
+            if include_label:
+                raise ValueError(
+                    "Evaluation requires labels, but the test batch contains none."
+                )
+            data, subject_names, chunk_ids = test_batch
+            return data, None, subject_names, chunk_ids
+        if len(test_batch) < 4:
+            raise ValueError(
+                f"Expected a test batch with 3 or at least 4 fields, got {len(test_batch)}."
+            )
+        data, labels, subject_names, chunk_ids = test_batch[:4]
+        return data, labels if include_label else None, subject_names, chunk_ids
+
     def save_test_outputs(self, predictions, labels, config):
     
         output_dir = config.TEST.OUTPUT_SAVE_DIR
@@ -63,6 +79,11 @@ class BaseTrainer:
         if not results_path and hasattr(config.TEST.DATA, 'RESULTS_PATH'):
             results_path = config.TEST.DATA.RESULTS_PATH
         if not results_path:
+            if not getattr(config.INFERENCE, 'EVAL', True):
+                raise ValueError(
+                    "Set TEST.RESULTS_PATH or TEST.DATA.RESULTS_PATH when "
+                    "INFERENCE.EVAL is False."
+                )
             return
 
         model_name = getattr(config.MODEL, 'NAME', 'Supervised')

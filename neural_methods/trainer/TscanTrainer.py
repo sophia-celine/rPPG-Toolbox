@@ -154,6 +154,7 @@ class TscanTrainer(BaseTrainer):
 
         predictions = dict()
         labels = dict()
+        evaluation_enabled = self.config.INFERENCE.EVAL
 
         if self.config.TOOLBOX_MODE == "only_test":
             if not os.path.exists(self.config.INFERENCE.MODEL_PATH):
@@ -180,31 +181,40 @@ class TscanTrainer(BaseTrainer):
         with torch.no_grad():
             for _, test_batch in enumerate(tqdm(data_loader["test"], ncols=80)):
                 batch_size = test_batch[0].shape[0]
-                data_test, labels_test = test_batch[0].to(
-                    self.config.DEVICE), test_batch[1].to(self.config.DEVICE)
+                data_test, labels_test, subject_names, chunk_ids = \
+                    self.unpack_test_batch(
+                        test_batch, include_label=evaluation_enabled
+                    )
+                data_test = data_test.to(self.config.DEVICE)
+                if labels_test is not None:
+                    labels_test = labels_test.to(self.config.DEVICE)
                 N, D, C, H, W = data_test.shape
                 data_test = data_test.view(N * D, C, H, W)
-                labels_test = labels_test.view(-1, 1)
+                if labels_test is not None:
+                    labels_test = labels_test.view(-1, 1)
                 data_test = data_test[:(N * D) // self.base_len * self.base_len]
-                labels_test = labels_test[:(N * D) // self.base_len * self.base_len]
+                if labels_test is not None:
+                    labels_test = labels_test[:(N * D) // self.base_len * self.base_len]
                 pred_ppg_test = self.model(data_test)
 
-                if self.config.TEST.OUTPUT_SAVE_DIR:
+                if evaluation_enabled and self.config.TEST.OUTPUT_SAVE_DIR:
                     labels_test = labels_test.cpu()
                     pred_ppg_test = pred_ppg_test.cpu()
 
                 for idx in range(batch_size):
-                    subj_index = test_batch[2][idx]
-                    sort_index = int(test_batch[3][idx])
+                    subj_index = subject_names[idx]
+                    sort_index = int(chunk_ids[idx])
                     if subj_index not in predictions.keys():
                         predictions[subj_index] = dict()
                         labels[subj_index] = dict()
                     predictions[subj_index][sort_index] = pred_ppg_test[idx * self.chunk_len:(idx + 1) * self.chunk_len]
-                    labels[subj_index][sort_index] = labels_test[idx * self.chunk_len:(idx + 1) * self.chunk_len]
+                    if labels_test is not None:
+                        labels[subj_index][sort_index] = labels_test[idx * self.chunk_len:(idx + 1) * self.chunk_len]
 
         print('')
-        calculate_metrics(predictions, labels, self.config)
-        if self.config.TEST.OUTPUT_SAVE_DIR: # saving test outputs
+        if evaluation_enabled:
+            calculate_metrics(predictions, labels, self.config)
+        if evaluation_enabled and self.config.TEST.OUTPUT_SAVE_DIR:
             self.save_test_outputs(predictions, labels, self.config)
         self.save_predicted_bvp_signals(predictions, self.config)
 

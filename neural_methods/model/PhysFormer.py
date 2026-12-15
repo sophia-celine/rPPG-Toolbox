@@ -57,14 +57,14 @@ def split_last(x, shape):
     assert shape.count(-1) <= 1
     if -1 in shape:
         shape[shape.index(-1)] = int(x.size(-1) / -np.prod(shape))
-    return x.view(*x.size()[:-1], *shape)
+    return x.reshape(*x.size()[:-1], *shape)
 
 
 def merge_last(x, n_dims):
     "merge the last n_dims to a dimension"
     s = x.size()
     assert n_dims > 1 and n_dims < len(s)
-    return x.view(*s[:-n_dims], -1)
+    return x.reshape(*s[:-n_dims], -1)
 
 class MultiHeadedSelfAttention_TDC_gra_sharp(nn.Module):
     """Multi-Headed Dot Product Attention with depth-wise Conv3d"""
@@ -96,7 +96,7 @@ class MultiHeadedSelfAttention_TDC_gra_sharp(nn.Module):
         # (B, S, D) -proj-> (B, S, D) -split-> (B, S, H, W) -trans-> (B, H, S, W)
         
         [B, P, C]=x.shape
-        x = x.transpose(1, 2).view(B, C, P//16, 4, 4)      # [B, dim, 40, 4, 4]
+        x = x.transpose(1, 2).reshape(B, C, P//16, 4, 4)      # [B, dim, 40, 4, 4]
         q, k, v = self.proj_q(x), self.proj_k(x), self.proj_v(x)
         q = q.flatten(2).transpose(1, 2)  # [B, 4*4*40, dim]
         k = k.flatten(2).transpose(1, 2)  # [B, 4*4*40, dim]
@@ -141,7 +141,7 @@ class PositionWiseFeedForward_ST(nn.Module):
 
     def forward(self, x):    # [B, 4*4*40, 128]
         [B, P, C]=x.shape
-        x = x.transpose(1, 2).view(B, C, P//16, 4, 4)      # [B, dim, 40, 4, 4]
+        x = x.transpose(1, 2).reshape(B, C, P//16, 4, 4)      # [B, dim, 40, 4, 4]
         x = self.fc1(x)		              # x [B, ff_dim, 40, 4, 4]
         x = self.STConv(x)		          # x [B, ff_dim, 40, 4, 4]
         x = self.fc2(x)		              # x [B, dim, 40, 4, 4]
@@ -299,7 +299,7 @@ class ViT_ST_ST_Compact3_TDC_gra_sharp(nn.Module):
         
         # upsampling heads
         #features_last = Trans_features3.transpose(1, 2).view(b, self.dim, 40, 4, 4) # [B, 64, 40, 4, 4]
-        features_last = Trans_features3.transpose(1, 2).view(b, self.dim, t//4, 4, 4) # [B, 64, 40, 4, 4]
+        features_last = Trans_features3.transpose(1, 2).reshape(b, self.dim, t//4, 4, 4) # [B, 64, 40, 4, 4]
         
         features_last = self.upsample(features_last)		    # x [B, 64, 7*7, 80]
         features_last = self.upsample2(features_last)		    # x [B, 32, 7*7, 160]

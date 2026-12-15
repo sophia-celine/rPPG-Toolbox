@@ -323,7 +323,25 @@ class ISeeYouMaskTests(unittest.TestCase):
             self.assertEqual(processed_frames.shape, (1, self.frame_count, 32, 32, 3))
             self.assertIsNone(labels)
 
-    def test_invalid_face_mask_still_shows_diagnostic_when_debug_is_disabled(self):
+            crop_config.DEBUG_H5 = True
+            with patch(
+                "dataset.data_loader.ISeeYouLoader.cv2.VideoCapture",
+                return_value=FakeVideoCapture(frames_bgr),
+            ), patch.object(
+                ISeeYouLoader, "_show_face_rectangle_diagnostic"
+            ) as show_face_rectangle, patch.object(
+                ISeeYouLoader, "_show_mask_diagnostic"
+            ) as show_mask_diagnostic:
+                loader.read_video(video_path, h5_path, preprocess_config)
+
+            show_face_rectangle.assert_called_once()
+            np.testing.assert_array_equal(
+                show_face_rectangle.call_args.args[0], frames_bgr[0]
+            )
+            self.assertEqual(show_face_rectangle.call_args.args[2], video_path)
+            show_mask_diagnostic.assert_not_called()
+
+    def test_invalid_face_mask_does_not_show_diagnostic_when_debug_is_disabled(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             video_path = os.path.join(temp_dir, "sample.avi")
             h5_path = os.path.join(temp_dir, "sample_landmarks.h5")
@@ -362,7 +380,7 @@ class ISeeYouMaskTests(unittest.TestCase):
                         video_path, h5_path, preprocess_config
                     ))
 
-            show_mask_diagnostic.assert_called_once()
+            show_mask_diagnostic.assert_not_called()
 
     def test_invalid_second_frame_reuses_previous_resized_mask(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -407,7 +425,7 @@ class ISeeYouMaskTests(unittest.TestCase):
             first_mask = frames[0][..., 3]
             second_mask = frames[1][..., 3]
             np.testing.assert_array_equal(second_mask, first_mask)
-            show_mask_diagnostic.assert_called_once()
+            show_mask_diagnostic.assert_not_called()
 
     def test_face_blur_works_without_optional_manual_region_datasets(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -1,0 +1,56 @@
+BASE: ['']
+TOOLBOX_MODE: "only_test"
+TEST:
+  METRICS: ['MAE', 'RMSE', 'MAPE', 'Pearson', 'SNR', 'BA']
+  USE_LAST_EPOCH: True
+  DATA:
+    FS: 50  # Must match the FPS recorded in each ISeeYou HDF5 file.
+    DATASET: ISeeYou
+    DO_PREPROCESS: True  # Set False after the cache is generated.
+    DATA_FORMAT: NCDHW
+    DATA_PATH: "/home/soph/ssd/dataset/data"  # ground_truth.txt is only required when INFERENCE.EVAL is True.
+    CACHED_PATH: "/home/soph/ssd/dataset/preprocessed"
+    EXP_DATA_NAME: "ISeeYou_H5_RECTANGLE_DiffNormalized_72x72_128"
+    RESULTS_PATH: "/home/soph/ssd/dataset/results_UBFC-rPPG_ISeeYou_PHYSNET"
+    BEGIN: 0.0
+    END: 1.0
+    PREPROCESS:
+      DATA_TYPE: ['DiffNormalized']
+      LABEL_TYPE: DiffNormalized
+      DO_CHUNK: True
+      CHUNK_LENGTH: 128
+      CROP_FACE:
+        DO_CROP_FACE: True
+        BACKEND: "H5"
+        USE_LARGE_FACE_BOX: False
+        LARGE_BOX_COEF: 1.5
+        DEBUG_H5: False
+        REGION:
+          MODE: "RECTANGLE"
+          SOURCE: "H5_LANDMARKS"
+          EXCLUDE_EYES: False
+          EXCLUDE_MOUTH: False
+        DETECTION:
+          DO_DYNAMIC_DETECTION: True
+          DYNAMIC_DETECTION_FREQUENCY: 1
+          USE_MEDIAN_FACE_BOX: False
+      RESIZE:
+        H: 72
+        W: 72
+DEVICE: cuda:0
+NUM_OF_GPU_TRAIN: 1
+LOG:
+  PATH: runs/exp
+MODEL:
+  DROP_RATE: 0.2
+  NAME: Physnet
+  PHYSNET:
+    FRAME_NUM: 128
+INFERENCE:
+  EVAL: False
+  BATCH_SIZE: 1
+  EVALUATION_METHOD: FFT
+  EVALUATION_WINDOW:
+    USE_SMALLER_WINDOW: True
+    WINDOW_SIZE: 15
+  MODEL_PATH: "./final_model_release/UBFC-rPPG_PhysNet_DiffNormalized.pth"

@@ -32,10 +32,10 @@ UNSUPERVISED:
         LARGE_BOX_COEF: 1.5
         DEBUG_H5: False  # Show the first frame's face and blur masks during preprocessing.
         REGION:
-          MODE: "POLYGON"
+          MODE: "RECTANGLE"
           SOURCE: "H5_LANDMARKS"
-          EXCLUDE_EYES: True
-          EXCLUDE_MOUTH: True
+          EXCLUDE_EYES: False
+          EXCLUDE_MOUTH: False
         DETECTION:
           DO_DYNAMIC_DETECTION: True
           DYNAMIC_DETECTION_FREQUENCY: 1  # A landmark/mask row is used for every frame.
